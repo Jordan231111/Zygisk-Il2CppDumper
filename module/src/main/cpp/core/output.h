@@ -3,6 +3,8 @@
 #include <string>
 #include <string_view>
 namespace dumper {
+std::string output_filename(std::string_view process);
+
 class AtomicOutput {
   public:
     explicit AtomicOutput(const std::string& directory, std::string filename = "dump.cs");

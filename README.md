@@ -2,12 +2,14 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Dump IL2CPP types, members and available native method addresses from a running Android app. **Requires root and a working Zygisk provider** (Magisk, or a compatible provider on KernelSU/APatch). Compatibility depends on the app's runtime; this is not a universal dumper.
+A Zygisk module for authorized runtime analysis of Unity IL2CPP applications. Exports type information, member declarations, and available native method addresses for debugging, interoperability, and reverse engineering research.
+
+**Requires a rooted Android device and a working Zygisk provider** such as Magisk or a compatible implementation on KernelSU or APatch. The contents of `dump.cs` depend on what the running app exposes. The module does not recover the original C# source code.
 
 ## How to use
 
 1. **Fork this repository**, then open **Actions → Build and test → Run workflow** in your fork. Enable workflows if GitHub asks.
-2. Enter the app's **package name** (for example, `com.example.game`) and run the workflow.
+2. Choose the branch you want to build, enter the app's **package name** (for example, `com.example.game`) and run the workflow.
 3. Open the successful run and download **`zygisk.zip`** from its artifacts.
 4. In your root manager's **Modules → Install from storage**, select `zygisk.zip`, then **reboot**.
 5. **Open the app** and allow the dump to finish.
@@ -19,7 +21,9 @@ Dump IL2CPP types, members and available native method addresses from a running 
 
    Replace `PACKAGE` with the package name entered in step 2.
 
-Already have a module ZIP? Start at step 4. There is no module-unmount checkbox or runtime toggle. See [current review and tested limits](docs/REVIEW_2026-12.md) and the [historical application matrix](docs/FINAL_REVIEW.md). [Report an issue](https://github.com/Jordan231111/Zygisk-Il2CppDumper/issues).
+Already have a module ZIP? Start at step 4. **Upgrading preserves any existing `targets.txt`.** It takes precedence over the package entered in Actions, even if the file is empty.
+
+Version 1.5 removes the module's unmount option. The earlier Android 17 ARM64 tests that depended on it have no matching 1.5 retest. See the [tested configurations and limitations](docs/REVIEW_2026-12.md) and [earlier application results](docs/FINAL_REVIEW.md). [Report an issue](https://github.com/Jordan231111/Zygisk-Il2CppDumper/issues).
 
 ---
 
@@ -78,7 +82,7 @@ com.example.gametwo
 
 Open either listed app to dump it. Each app runs its own dump and writes to its own `/data/user/0/PACKAGE/files/dump.cs`; the module does not launch apps for you. The file replaces the build's default selection, rather than adding to it. Delete `targets.txt` to use the package entered in CI again; an empty file intentionally selects no apps.
 
-The helper creates or replaces the list and sets the correct permissions and SELinux label. Replace `DEVICE` with your ADB device ID and the example packages with your apps:
+The helper creates or replaces the list, sets its permissions to `0644`, and copies the SELinux label from `module.prop`. Replace `DEVICE` with your ADB device ID and the example packages with your apps.
 
 ```sh
 python scripts/set_targets.py --serial DEVICE com.example.gameone com.example.gametwo
@@ -86,9 +90,9 @@ python scripts/set_targets.py --serial DEVICE com.example.gameone com.example.ga
 
 After changing the list, force-stop and relaunch the selected apps. No reboot is needed for a target-list change. Module upgrades preserve the list, so it continues to override the package in a newly installed ZIP.
 
-Entries match exact process names. `com.example.gameone:worker` selects one secondary process; `com.example.gameone:*` includes the package's main and secondary processes. It cannot match `com.example.gameone2`. Secondary processes use separate output filenames. Blank/comment lines are ignored. Use UTF-8 text and keep the file at most 4 KB.
+Entries match exact process names. `com.example.gameone:worker` selects one secondary process. `com.example.gameone:*` includes the main process and processes with a `com.example.gameone:` prefix. It cannot match `com.example.gameone2`. Blank lines and comment lines are ignored. Use UTF-8 text and keep the file at most 4 KB.
 
-A direct `adb push` into the module directory can leave an `adb_data_file` label that Zygisk cannot read. The helper copies the label from `module.prop`; it does not change SELinux policy.
+The module uses the build default only when it can open its directory and confirm that `targets.txt` is absent. An inaccessible directory, an invalid file type, a file larger than 4,096 bytes or an incomplete read skips selection and logs `target-selection-unavailable`. A direct `adb push` into the module directory can leave an unreadable SELinux label.
 
 </details>
 
@@ -118,9 +122,9 @@ A module binary update requires a reboot. Never replace just one ABI in a module
 <details>
 <summary>No dump? Troubleshooting and logs</summary>
 
-The default output is `<app_data_dir>/files/dump.cs`, usually `/data/user/0/PACKAGE/files/dump.cs`. Secondary processes use `dump-PROCESS_SUFFIX.cs`. Work-profile/user directories come from Zygisk and are not hard-coded.
+The default output is `<app_data_dir>/files/dump.cs`, usually `/data/user/0/PACKAGE/files/dump.cs`. Zygisk supplies the app's data directory for the active user or work profile. Secondary process filenames keep letters, digits, dots, hyphens and underscores. Other suffix bytes use percent encoding. For example, `:worker.1` and `:worker_1` now write `dump-worker.1.cs` and `dump-worker_1.cs` separately. Check the current log for the new path if you previously used a suffix with punctuation.
 
-A completed dump atomically replaces the previous file. An initialization, validation, or I/O failure preserves the previous dump. A killed process can leave a hidden `.dump.cs.PID.N.tmp` file; it is not a completed dump.
+A completed dump atomically replaces the previous file. Initialization, validation and I/O failures preserve the previous dump. An export with zero classes also leaves it untouched and logs `fatal=no-classes`. A killed process can leave a hidden `.dump.cs.PID.N.tmp` file.
 
 ```sh
 adb -s DEVICE logcat -v threadtime 'Il2CppDumper:V' 'Unity:I' 'CRASH:E' '*:S'
@@ -130,11 +134,11 @@ python scripts/pull_dump.py --serial DEVICE \
 
 The collection helper verifies SHA-256 and preserves an existing local output if transfer fails; it avoids newline conversion in root shells.
 
-Create `/data/adb/modules/zygisk_il2cppdumper/verbose` to log per-image progress on the next launch. Remove it to return to normal logging. Logs identify the process, ABI, API level, page size, ELF load bias, resolution strategy, readiness stage, metadata header/source when visible, method-layout calibration, counts, output path, elapsed time, and failure reason. `stage=complete` confirms a checked, published file.
+Create `/data/adb/modules/zygisk_il2cppdumper/verbose` to log per-image progress on the next launch. Remove it to return to normal logging. A `stage=complete` entry for the current process and output path confirms that the module published the file. Check the class and method counts, `unavailable_addresses`, and `invalid_names` to assess the result. A completed export can still have missing addresses or incomplete type information.
 
 If there are no target logs, check the exact installed package/process name, enabled Zygisk, module status, denylist/configuration, and whether the app actually launched. Headless AVDs can reject Monkey's physical-key defaults; use `am start -n PACKAGE/ACTIVITY` after resolving the launcher with `cmd package resolve-activity --brief PACKAGE`.
 
-If initialization times out, include the stage and readiness diagnostic. ARM64 uses bounded instruction profiles to read runtime readiness globals without calling APIs while they are uninitialized. Unrecognized profiles fail explicitly. Other ABIs currently use corlib readiness plus a settling interval; this is a heuristic and is not equivalent to universal runtime support.
+If initialization times out, include the stage and readiness diagnostic. ARM64 checks for recognized initialization patterns. Other ABIs use corlib availability and a short delay. These checks can time out or misjudge readiness on an unfamiliar runtime.
 
 If required APIs cannot be resolved, dynamic and applicable file-symbol fallbacks are reported. Fully stripped/renamed APIs, erased unregistered ELF headers, inaccessible mappings, or custom runtime object layouts may remain unsupported. The module does not guess executable addresses or suppress process-wide faults.
 
@@ -146,7 +150,7 @@ If required APIs cannot be resolved, dynamic and applicable file-symbol fallback
 - Android 6/API 23 or newer at the native ABI level. Actual runtime coverage is listed in the engineering report; compilation alone is not a compatibility claim.
 - Magisk 24+ with Zygisk enabled, or a compatible Zygisk implementation. API 2 is deliberately retained for older Magisk compatibility. Tested manager versions are listed in the report.
 - `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64` module payloads are built. Native-bridge translation is best effort and has additional vendor restrictions.
-- 4 KB and 16 KB native page sizes are supported by the build and address calculations.
+- The ZIP verifier checks 16 KB alignment for 64-bit libraries. The December MuMu tests ran on 4 KB pages. The [September report](docs/FINAL_REVIEW.md#architecture-and-stress-coverage) lists the earlier 16 KB runtime tests.
 
 </details>
 

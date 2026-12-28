@@ -696,8 +696,8 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     LOGI("stage=initialize readiness=validated-runtime-getters");
     Memory readiness_memory;
     unsigned stable_samples = 0;
-    // Reading validated accessor globals avoids executing a partially loaded or
-    // temporarily encrypted API. Corlib alone can precede GC/domain readiness.
+    // Corlib can appear before the GC and domain are ready. Check the runtime
+    // state across consecutive samples before querying the domain.
     do {
         const auto maps = Maps::read_self();
         const auto read_code = [&](uintptr_t address, void* target, size_t size) {
@@ -806,15 +806,7 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
         LOGE("stage=output fatal=mkdir-failed errno=%d", errno);
         return false;
     }
-    auto filename = std::string("dump.cs");
-    if (const auto colon = options.process.find(':'); colon != std::string::npos) {
-        auto suffix = options.process.substr(colon + 1);
-        for (char& c : suffix)
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                  c == '_'))
-                c = '_';
-        filename = "dump-" + suffix + ".cs";
-    }
+    const auto filename = output_filename(options.process);
     AtomicOutput output(directory, filename);
     if (!output.good()) {
         LOGE("stage=output fatal=%s", output.error().c_str());
@@ -890,6 +882,11 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
             LOGE("stage=reflection fatal=%s", writer.error.c_str());
             return false;
         }
+    }
+    // Header-only output must not replace a previous successful export.
+    if (writer.classes == 0) {
+        LOGE("stage=output fatal=no-classes");
+        return false;
     }
     const auto before_publish = Clock::now();
     if (!output.commit()) {

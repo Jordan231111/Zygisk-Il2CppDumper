@@ -8,6 +8,12 @@
 #ifndef GAME_PACKAGE_NAME
 #define GAME_PACKAGE_NAME "com.game.packagename"
 #endif
-#define GamePackageName GAME_PACKAGE_NAME
+
+// Keep the exact build target available for ZIP verification even when Clang
+// folds a short package name into immediate instructions.
+[[gnu::used, gnu::retain]] inline constexpr char kTargetRecord[] =
+    "zygisk_il2cppdumper.target=" GAME_PACKAGE_NAME;
+inline constexpr const char* GamePackageName =
+    &kTargetRecord[sizeof(kTargetRecord) - sizeof(GAME_PACKAGE_NAME)];
 
 #endif // ZYGISK_IL2CPPDUMPER_GAME_H

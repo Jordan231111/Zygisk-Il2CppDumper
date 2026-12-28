@@ -16,7 +16,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  # Two manual builds on the same ref can be for different packages.
+  group: build-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: true
 jobs:
   host-tests:
@@ -53,7 +54,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
-      TARGET_PACKAGE: ${{ inputs.package_name || 'com.game.packagename' }}
+      TARGET_PACKAGE: ${{ github.event_name != 'workflow_dispatch' && 'com.game.packagename' || inputs.package_name }}
       NDK_VERSION: '30.0.16248370'
       SDK_PLATFORM: android-37.2
     steps:
@@ -101,7 +102,9 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: ./gradlew :module:assembleDebug :module:assembleRelease :module:lint "-PtargetPackage=$TARGET_PACKAGE" --warning-mode=fail --console=plain
       - name: Verify installable module
-        run: python scripts/verify_module.py out/zygisk.zip --expect-package "$TARGET_PACKAGE"
+        run: |
+          cmp out/zygisk.zip out/*-release.zip
+          python scripts/verify_module.py out/zygisk.zip --expect-package "$TARGET_PACKAGE"
       - name: Verify Debug module
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: python scripts/verify_module.py out/*-debug.zip --expect-package "$TARGET_PACKAGE"

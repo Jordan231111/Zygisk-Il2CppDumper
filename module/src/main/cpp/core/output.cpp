@@ -5,6 +5,28 @@
 #include <sys/stat.h>
 #include <unistd.h>
 namespace dumper {
+std::string output_filename(std::string_view process) {
+    const auto colon = process.find(':');
+    if (colon == std::string_view::npos)
+        return "dump.cs";
+    // Preserve distinct process suffixes, including dots versus underscores.
+    // Escape the escape character too, so a literal "%2F" cannot alias "/".
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string filename = "dump-";
+    for (unsigned char c : process.substr(colon + 1)) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '_' || c == '.' || c == '-') {
+            filename += static_cast<char>(c);
+        } else {
+            filename += '%';
+            filename += hex[c >> 4];
+            filename += hex[c & 15];
+        }
+    }
+    filename += ".cs";
+    return filename;
+}
+
 void AtomicOutput::fail(std::string_view operation) {
     if (error_.empty())
         error_ = std::string(operation) + ": " + std::strerror(errno);

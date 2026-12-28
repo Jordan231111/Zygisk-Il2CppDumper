@@ -2,12 +2,14 @@
 
 [English](README.md) | **简体中文**
 
-从运行中的 Android IL2CPP 应用导出类型、成员和可用的原生方法地址。**需要 Root 权限和正常工作的 Zygisk 提供程序**（Magisk，或 KernelSU/APatch 上的兼容实现）。兼容性取决于应用的运行时，不能保证支持所有应用。
+本 Zygisk 模块用于在授权范围内对 Unity IL2CPP 应用进行运行时分析。它可导出类型信息、成员声明和可获取的原生方法地址，供调试、互操作性测试和逆向工程研究使用。
+
+**需要已获取 Root 权限的 Android 设备和正常工作的 Zygisk 实现**，如 Magisk 或 KernelSU、APatch 上的兼容实现。`dump.cs` 的内容取决于应用在运行时提供的信息。模块无法还原原始 C# 源代码。
 
 ## 使用步骤
 
 1. **Fork 本仓库**，然后在你的 Fork 中打开 **Actions → Build and test → Run workflow**。如果 GitHub 提示，请先启用 workflows。
-2. 输入应用的**包名**（例如 `com.example.game`），然后运行工作流。
+2. 选择要构建的分支，输入应用的**包名**（例如 `com.example.game`），然后运行工作流。
 3. 打开成功的运行记录，从 artifacts 中下载 **`zygisk.zip`**。
 4. 在 Root 管理器的**模块 → 从本地安装**中选择 `zygisk.zip`，然后**重启设备**。
 5. **打开目标应用**，等待导出完成。
@@ -19,7 +21,9 @@
 
    将 `PACKAGE` 替换为第 2 步中输入的包名。
 
-已有模块 ZIP？请直接从第 4 步开始。无需模块卸载复选框或运行时开关。详见[当前评审与测试限制](docs/REVIEW_2026-12.md)以及[历史测试记录](docs/FINAL_REVIEW.md)。[报告问题](https://github.com/Jordan231111/Zygisk-Il2CppDumper/issues)。
+已有模块 ZIP？请直接从第 4 步开始。**升级会保留已有的 `targets.txt`。** 即使文件为空，它也会覆盖在 Actions 中输入的包名。
+
+1.5 版已移除取消模块挂载的选项。此前在 Android 17 ARM64 上依赖该选项的应用尚未在相同环境下用 1.5 版复测。详见[已测试的环境与已知限制](docs/REVIEW_2026-12.md)以及[以往的应用测试结果](docs/FINAL_REVIEW.md)。[报告问题](https://github.com/Jordan231111/Zygisk-Il2CppDumper/issues)。
 
 ---
 
@@ -78,7 +82,7 @@ com.example.gametwo
 
 打开其中任意一个应用即可导出。每个应用都会执行各自的导出，并写入各自的 `/data/user/0/PACKAGE/files/dump.cs`；模块不会替你启动应用。该文件会替换构建时的默认选择，而不是追加。删除 `targets.txt` 即可恢复使用 CI 中输入的包名；空文件表示有意不选择任何应用。
 
-辅助脚本会创建或替换该列表，并设置正确的权限和 SELinux 标签。将 `DEVICE` 替换为你的 ADB 设备 ID，并将示例包名替换为你的应用：
+辅助脚本会创建或替换该列表，将文件权限设为 `0644`，并从 `module.prop` 复制 SELinux 标签。请将 `DEVICE` 替换为你的 ADB 设备 ID，并将示例包名替换为你的应用包名。
 
 ```sh
 python scripts/set_targets.py --serial DEVICE com.example.gameone com.example.gametwo
@@ -86,9 +90,9 @@ python scripts/set_targets.py --serial DEVICE com.example.gameone com.example.ga
 
 修改列表后，强制停止并重新启动所选应用即可。仅改目标列表不需要重启。模块升级会保留该列表，因此它会继续覆盖新安装 ZIP 中的包名。
 
-条目精确匹配进程名。`com.example.gameone:worker` 只选择一个子进程；`com.example.gameone:*` 包含该包的主进程和子进程。它不会匹配 `com.example.gameone2`。子进程使用各自独立的输出文件名。空行和注释行会被忽略。请使用 UTF-8 文本，并保持文件不超过 4 KB。
+条目精确匹配进程名。`com.example.gameone:worker` 只选择一个辅助进程。`com.example.gameone:*` 包含主进程和名称以 `com.example.gameone:` 开头的进程。它不会匹配 `com.example.gameone2`。空行和注释行会被忽略。请使用 UTF-8 文本，文件大小不得超过 4 KB。
 
-直接 `adb push` 到模块目录可能会留下 Zygisk 无法读取的 `adb_data_file` 标签。辅助脚本会从 `module.prop` 复制标签；它不会修改 SELinux 策略。
+只有在能打开模块目录并确认 `targets.txt` 不存在时，模块才使用构建时的默认包名。若目录不可访问、文件类型不正确、文件超过 4,096 字节或读取不完整，模块会跳过本次选择并记录 `target-selection-unavailable`。直接 `adb push` 到模块目录可能会导致 SELinux 标签不正确，文件无法读取。
 
 </details>
 
@@ -98,7 +102,7 @@ python scripts/set_targets.py --serial DEVICE com.example.gameone com.example.ga
 在明确选定的设备上通过 ADB 安装：
 
 ```sh
-adb -s DEVICE push out/zygisk-il2cppdumper-v1.5.0-release.zip /data/local/tmp/il2cppdumper.zip
+adb -s DEVICE push out/zygisk.zip /data/local/tmp/il2cppdumper.zip
 adb -s DEVICE shell su -c 'magisk --install-module /data/local/tmp/il2cppdumper.zip'
 adb -s DEVICE reboot
 ```
@@ -109,7 +113,7 @@ KernelSU 用户请用其模块安装器替换 Magisk 安装命令：
 adb -s DEVICE shell su -c '/data/adb/ksu/bin/ksud module install /data/local/tmp/il2cppdumper.zip'
 ```
 
-1.5 版移除了本模块的可选卸载请求。升级会保留 `targets.txt`、`verbose`，并清理旧的 `unmount` 标志。提供程序自身的排除列表和挂载设置仍由 Root 管理器控制。应用若拒绝当前设备或插桩环境，仍可能在导出前退出；移除开关不能保证解决这些限制。
+从 1.5 版起，本模块不再请求 Zygisk 在目标进程中取消模块挂载。升级会保留 `targets.txt` 和 `verbose`，并清理旧的 `unmount` 标志。Zygisk 实现自身的排除列表和挂载设置仍由 Root 管理器控制。应用若不支持当前设备或插桩环境，仍可能在导出前退出。
 
 更新模块二进制文件需要重启。切勿在依赖 native-bridge 转译的模块中只替换其中一个 ABI。
 
@@ -118,9 +122,9 @@ adb -s DEVICE shell su -c '/data/adb/ksu/bin/ksud module install /data/local/tmp
 <details>
 <summary>没有生成 dump？排错与日志</summary>
 
-默认输出为 `<app_data_dir>/files/dump.cs`，通常是 `/data/user/0/PACKAGE/files/dump.cs`。子进程使用 `dump-PROCESS_SUFFIX.cs`。分身/工作资料目录由 Zygisk 提供，不是硬编码的。
+默认输出为 `<app_data_dir>/files/dump.cs`，通常是 `/data/user/0/PACKAGE/files/dump.cs`。Zygisk 提供当前用户或工作资料对应的应用数据目录。辅助进程文件名保留字母、数字、点、连字符和下划线，后缀中的其他字节使用百分号编码。例如，`:worker.1` 和 `:worker_1` 现在分别写入 `dump-worker.1.cs` 和 `dump-worker_1.cs`。如果此前的后缀含标点符号，请查看当前日志中的新路径。
 
-一次完整的导出会原子替换上一次的文件。初始化、校验或 I/O 失败时会保留上一次的 dump。进程被杀死可能会留下隐藏的 `.dump.cs.PID.N.tmp` 文件；它不是已完成的 dump。
+一次完整的导出会原子替换上一次的文件。初始化、校验或 I/O 失败时会保留上一次的 dump。如果没有导出任何类，也会保留旧文件并记录 `fatal=no-classes`。进程被杀死可能会留下隐藏的 `.dump.cs.PID.N.tmp` 文件。
 
 ```sh
 adb -s DEVICE logcat -v threadtime 'Il2CppDumper:V' 'Unity:I' 'CRASH:E' '*:S'
@@ -130,11 +134,11 @@ python scripts/pull_dump.py --serial DEVICE \
 
 收集辅助脚本会校验 SHA-256，传输失败时会保留已有的本地输出；它会避免在 root shell 中发生换行符转换。
 
-创建 `/data/adb/modules/zygisk_il2cppdumper/verbose` 可在下次启动时记录每个镜像的进度。删除它即恢复普通日志。日志包含进程、ABI、API 等级、页大小、ELF 加载基址、解析策略、就绪阶段、可见时的元数据头/来源、方法布局校准、计数、输出路径、耗时和失败原因。`stage=complete` 才表示文件已经校验并发布。
+创建 `/data/adb/modules/zygisk_il2cppdumper/verbose` 可在下次启动时记录每个镜像的进度。删除它即可恢复普通日志。与当前进程和输出路径对应的 `stage=complete` 日志表示文件已写入目标位置。请结合类和方法的数量、`unavailable_addresses` 以及 `invalid_names` 判断导出结果。即使导出完成，仍可能缺少部分方法地址或类型信息。
 
 如果完全没有目标日志，请检查实际安装的包名/进程名、Zygisk 是否启用、模块状态、denylist/配置，以及应用是否真正启动过。无头 AVD 可能拒绝 Monkey 默认的物理按键；请先用 `cmd package resolve-activity --brief PACKAGE` 查出启动 Activity，再用 `am start -n PACKAGE/ACTIVITY` 启动。
 
-如果初始化超时，请附上阶段和就绪诊断信息。ARM64 使用带边界的指令模式来读取运行时就绪变量，不会在其未初始化时调用 API；无法识别的模式会明确失败。其他 ABI 目前使用 corlib 就绪加一段等待时间的启发式策略，这不等同于通用运行时支持。
+如果初始化超时，请附上阶段和就绪诊断信息。ARM64 会检查已知的初始化模式。其他 ABI 在 corlib 可用后会短暂等待。遇到不熟悉的运行时，这些检查可能超时或误判就绪状态。
 
 如果必需 API 无法解析，动态查找和适用的文件符号回退都会上报。完全剥离/改名的 API、被擦除的未注册 ELF 头、无法访问的映射或自定义运行时对象布局仍可能不受支持。模块不会猜测可执行地址，也不会压制进程级错误。
 
@@ -146,7 +150,7 @@ python scripts/pull_dump.py --serial DEVICE \
 - 原生 ABI 层面要求 Android 6/API 23 或更高。实际运行时覆盖范围见工程报告；仅编译通过不代表兼容性声明。
 - 需要 Magisk 24+ 并启用 Zygisk，或兼容的 Zygisk 实现。出于旧版 Magisk 兼容考虑，有意保留 API 2。已测试的管理器版本见报告。
 - 会构建 `arm64-v8a`、`armeabi-v7a`、`x86` 和 `x86_64` 四种模块载荷。Native-bridge 转译仅为尽力支持，且有额外的厂商限制。
-- 构建和地址计算支持 4 KB 和 16 KB 两种原生页大小。
+- ZIP 校验脚本会检查 64 位库是否按 16 KB 对齐。12 月的 MuMu 测试使用了 4 KB 内存页。此前使用 16 KB 内存页的运行时测试见[9 月的报告](docs/FINAL_REVIEW.md#architecture-and-stress-coverage)。
 
 </details>
 
@@ -161,7 +165,7 @@ ctest --test-dir build/host --output-on-failure
 python scripts/check_format.py
 python -O -m unittest discover -s tests -p 'test_*.py' -v
 ./gradlew :module:assembleDebug :module:assembleRelease :module:lint --warning-mode=fail
-python scripts/verify_module.py out/zygisk-il2cppdumper-v1.5.0-release.zip \
+python scripts/verify_module.py out/zygisk.zip --expect-package com.game.packagename \
   --readelf "$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 ```
 

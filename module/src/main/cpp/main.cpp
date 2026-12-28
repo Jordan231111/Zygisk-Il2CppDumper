@@ -4,7 +4,6 @@
 #include "log.h"
 #include "zygisk.hpp"
 
-#include <array>
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -55,38 +54,12 @@ class DumperModule final : public zygisk::ModuleBase {
             return;
         }
         Fd module_directory{api_->getModuleDir()};
-        std::string targets = GamePackageName;
-        bool verbose = false;
-        if (module_directory.value >= 0) {
-            Fd config{openat(module_directory.value, "targets.txt",
-                             O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
-            if (config.value >= 0) {
-                struct stat status{};
-                if (fstat(config.value, &status) != 0 || !S_ISREG(status.st_mode) ||
-                    status.st_size < 0 || status.st_size > 4096) {
-                    LOGW("stage=config reason=non-regular-or-oversized-targets");
-                    unload();
-                    return;
-                }
-                std::array<char, 4097> buffer{};
-                ssize_t count;
-                do {
-                    count = read(config.value, buffer.data(), buffer.size());
-                } while (count < 0 && errno == EINTR);
-                if (count < 0 || count > 4096) {
-                    LOGW("stage=config reason=unreadable-or-oversized-targets errno=%d", errno);
-                    unload();
-                    return;
-                }
-                targets.assign(buffer.data(), static_cast<size_t>(count));
-            } else if (errno != ENOENT) {
-                LOGW("stage=config reason=targets-open-failed errno=%d; check permissions and "
-                     "SELinux label",
-                     errno);
-                unload();
-                return;
-            }
-            verbose = faccessat(module_directory.value, "verbose", F_OK, 0) == 0;
+        std::string targets;
+        const int error = dumper::read_targets(module_directory.value, GamePackageName, targets);
+        if (error != 0) {
+            LOGW("stage=config reason=target-selection-unavailable errno=%d", error);
+            unload();
+            return;
         }
         if (!dumper::matches_target(process.get(), targets)) {
             unload();
@@ -106,7 +79,7 @@ class DumperModule final : public zygisk::ModuleBase {
         context_ = std::make_unique<dumper::WorkerContext>();
         context_->data_directory = directory.get();
         context_->options.process = process.get();
-        context_->options.verbose = verbose;
+        context_->options.verbose = faccessat(module_directory.value, "verbose", F_OK, 0) == 0;
         if (env_->GetJavaVM(&context_->vm) != JNI_OK)
             context_->vm = nullptr;
         LOGI("stage=target process=%s directory=%s", process.get(), directory.get());

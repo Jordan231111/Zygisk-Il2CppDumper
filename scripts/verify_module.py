@@ -12,6 +12,9 @@ import tempfile
 import zipfile
 
 ABIS = {'armeabi-v7a': (1, 40), 'arm64-v8a': (2, 183), 'x86': (1, 3), 'x86_64': (2, 62)}
+PACKAGE = r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+'
+TARGET_RECORD = b'zygisk_il2cppdumper.target='
+ENTRY_POINTS = {'zygisk_module_entry', 'JNI_OnLoad'}
 REQUIRED = {'module.prop', 'customize.sh', 'META-INF/com/google/android/update-binary',
             'META-INF/com/google/android/updater-script', 'NOTICE.md',
             'licenses/PROJECT-MIT.txt', 'licenses/XDL-MIT.txt', 'licenses/LLVM.txt'}
@@ -38,7 +41,7 @@ def find_readelf(explicit=None):
     return found
 
 
-def check_elf(raw, abi):
+def check_elf(raw, abi, record):
     elf_class, machine = ABIS[abi]
     is64 = elf_class == 2
     size, stride = (64, 56) if is64 else (52, 32)
@@ -52,23 +55,33 @@ def check_elf(raw, abi):
             f'{abi}: invalid program header dimensions')
     require(offset >= size and offset + count * stride <= len(raw),
             f'{abi}: program headers outside file')
-    loads = 0
+    executable = False
+    record_at = raw.find(record)
+    record_loaded = False
     for index in range(count):
         at = offset + index * stride
         if struct.unpack_from('<I', raw, at)[0] != 1:
             continue
-        loads += 1
+        flags = struct.unpack_from('<I', raw, at + (4 if is64 else 24))[0]
         if is64:
             file_offset, address, _, filesz, memsz, alignment = struct.unpack_from('<6Q', raw, at + 8)
         else:
             file_offset, address, _, filesz, memsz, _, alignment = struct.unpack_from('<7I', raw, at + 4)
         require(filesz <= memsz and file_offset + filesz <= len(raw), f'{abi}: invalid load segment')
+        require(address + memsz <= 1 << (64 if is64 else 32), f'{abi}: load address overflow')
         require(alignment > 0 and alignment & (alignment - 1) == 0,
                 f'{abi}: invalid segment alignment')
         require(file_offset % alignment == address % alignment, f'{abi}: incongruent load segment')
         if is64:
             require(alignment >= 16384, f'{abi}: not 16 KB aligned')
-    require(loads > 0, f'{abi}: no loadable segments')
+        if flags & 1 and filesz:
+            executable = True
+        # A string in debug data or trailing bytes is not a runtime target record.
+        if flags & 4 and file_offset <= record_at and record_at + len(record) <= file_offset + filesz:
+            record_loaded = True
+    require(executable, f'{abi}: no executable load segment')
+    require(record_loaded and raw.count(TARGET_RECORD) == 1,
+            f'{abi}: missing, ambiguous or mismatched compiled target record')
 
 
 def verify(archive_path, readelf, expect_package=None):
@@ -82,15 +95,20 @@ def verify(archive_path, readelf, expect_package=None):
             require(item.filename and not path.is_absolute() and '..' not in path.parts
                     and '\\' not in item.filename and ':' not in item.filename
                     and '\0' not in item.orig_filename, f'Unsafe ZIP path: {item.filename!r}')
-            require(path.as_posix() == item.filename.rstrip('/'),
+            require(path.as_posix() + ('/' if item.is_dir() else '') == item.orig_filename,
                     f'Noncanonical ZIP path: {item.filename!r}')
-            require(not stat.S_ISLNK(item.external_attr >> 16), f'Symlink in ZIP: {item.filename}')
+            kind = stat.S_IFMT(item.external_attr >> 16)
+            require(kind in (0, stat.S_IFDIR if item.is_dir() else stat.S_IFREG),
+                    f'Unexpected file type in ZIP: {item.filename}')
         expected = {f'zygisk/{abi}.so' for abi in ABIS}
         actual = {name for name in members if name.startswith('zygisk/') and not name.endswith('/')}
         require(actual == expected, f'Wrong ABI payloads: {sorted(actual)}')
         require(REQUIRED <= members, f'Missing module files: {sorted(REQUIRED - members)}')
-        require('unmount' not in members and 'targets.txt' not in members,
-                'ZIP must not override user configuration')
+        files = REQUIRED | expected
+        directories = {f'{parent}/' for name in files for parent in pathlib.PurePosixPath(name).parents
+                       if parent.parts}
+        extra = members - files - directories
+        require(not extra, f'Unexpected module files: {sorted(extra)}')
         require(archive.testzip() is None, 'ZIP CRC failure')
         for name in REQUIRED:
             raw = archive.read(name)
@@ -107,15 +125,16 @@ def verify(archive_path, readelf, expect_package=None):
         for key in ('name', 'version', 'author', 'description'):
             require(properties.get(key) and '${' not in properties[key], f'Invalid property: {key}')
         require(re.fullmatch(r'[1-9][0-9]*', properties.get('versionCode', '')), 'Invalid versionCode')
-        if expect_package is not None:
-            require(f'Default target: {expect_package}.' in properties['description'],
-                    'Wrong default target in module.prop')
+        description = properties['description']
+        target = re.search(rf'(?:^| )Default target: ({PACKAGE})\.\Z', description)
+        require(target and description.count('Default target: ') == 1,
+                'Invalid default target in module.prop')
+        package = target.group(1)
+        require(expect_package is None or package == expect_package, 'Wrong default target in module.prop')
+        record = TARGET_RECORD + package.encode('ascii') + b'\0'
         for abi in ABIS:
             raw = archive.read(f'zygisk/{abi}.so')
-            check_elf(raw, abi)
-            if expect_package is not None:
-                require(expect_package.encode('ascii') + b'\0' in raw,
-                        f'{abi}: compiled target does not match module.prop')
+            check_elf(raw, abi, record)
             library = pathlib.Path(temporary) / f'{abi}.so'
             library.write_bytes(raw)
             dynamic = subprocess.check_output([readelf, '--dynamic', str(library)], text=True, timeout=30)
@@ -123,14 +142,17 @@ def verify(archive_path, readelf, expect_package=None):
             symbols = subprocess.check_output([readelf, '--dyn-syms', '--wide', str(library)],
                                               text=True, timeout=30)
             exported = set()
+            functions = set()
             for line in symbols.splitlines():
                 columns = line.split()
                 if (len(columns) >= 8 and columns[0].rstrip(':').isdigit()
                         and columns[4] in ('GLOBAL', 'WEAK', 'UNIQUE', 'GNU_UNIQUE')
                         and columns[6] != 'UND'):
                     exported.add(columns[7])
-            require({'zygisk_module_entry', 'JNI_OnLoad'} <= exported, f'{abi}: missing entry point')
-            require(exported <= {'zygisk_module_entry', 'JNI_OnLoad'}, f'{abi}: leaked exports {exported}')
+                    if columns[3:6] == ['FUNC', 'GLOBAL', 'DEFAULT'] and columns[6].isdigit():
+                        functions.add(columns[7])
+            require(ENTRY_POINTS <= functions, f'{abi}: missing or invalid entry point')
+            require(exported <= ENTRY_POINTS, f'{abi}: leaked exports {exported - ENTRY_POINTS}')
 
 
 def main():
@@ -139,7 +161,7 @@ def main():
     parser.add_argument('--readelf', help='NDK llvm-readelf executable (auto-detected from ANDROID_NDK/PATH)')
     parser.add_argument('--expect-package', help='Verify both the description and compiled default target')
     args = parser.parse_args()
-    if args.expect_package and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+', args.expect_package):
+    if args.expect_package is not None and not re.fullmatch(PACKAGE, args.expect_package):
         parser.error('--expect-package must be an Android package name')
     try:
         verify(args.archive, find_readelf(args.readelf), args.expect_package)

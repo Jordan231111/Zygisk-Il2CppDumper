@@ -249,6 +249,8 @@ EXPORTED const char* il2cpp_field_get_name(FieldInfo* field) { return field->nam
 EXPORTED size_t il2cpp_field_get_offset(FieldInfo* field) { return field->offset; }
 #ifndef FIXTURE_LEGACY
 ENUMERATION_API size_t il2cpp_image_get_class_count(const Il2CppImage*) {
+    if (mode == 9)
+        return 0;
     return mode == 2 ? 1000001 : 2;
 }
 ENUMERATION_API const Il2CppClass* il2cpp_image_get_class(const Il2CppImage*, size_t index) {

@@ -6,13 +6,16 @@
 #include "core/target.h"
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <string>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 
@@ -66,7 +69,7 @@ int main(int argc, char** argv) {
     CHECK(executable_address(maps, guest, 0x2100, false));
     CHECK(
         !executable_address(maps, guest, 0x3000, true)); // Executable host page outside guest code.
-    CHECK(!executable_address(maps, guest, 0x8100, true));    // Readable data is never code.
+    CHECK(!executable_address(maps, guest, 0x8100, true));    // Readable segment without PF_X.
     CHECK(!executable_address(maps, guest, 0x6100, true));    // Unreadable guest code.
     CHECK(!executable_address(maps, guest, 0x27fc, true, 8)); // Crosses the ELF segment end.
     CHECK(!executable_address(maps, guest, 0x1100, true, 0));
@@ -101,6 +104,12 @@ int main(int argc, char** argv) {
     CHECK(matches_target("com.example.app:child", "# comment\r\ncom.example.app:child\r\n"));
     CHECK(!matches_target("system_server", "system_server"));
     CHECK(!matches_target("com.example.app", std::string(4097, 'a')));
+    CHECK(output_filename("com.example.app") == "dump.cs");
+    CHECK(output_filename("com.example.app:worker_1") == "dump-worker_1.cs");
+    CHECK(output_filename("com.example.app:worker.1") == "dump-worker.1.cs");
+    CHECK(output_filename("com.example.app:worker/1").find('/') == std::string::npos);
+    CHECK(output_filename("com.example.app:worker/1") !=
+          output_filename("com.example.app:worker%2F1"));
     for (uint32_t version : {24U, 27U, 29U, 31U, 39U, 104U, 106U}) {
         const MetadataHeader header{0xfab11bafU, version};
         const auto bytes = std::as_bytes(std::span(&header, 1));
@@ -158,6 +167,31 @@ int main(int argc, char** argv) {
     auto* dir = mkdtemp(temporary.data());
     CHECK(dir);
     const std::filesystem::path root(dir);
+    {
+        const int directory = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        CHECK(directory >= 0);
+        constexpr std::string_view fallback = "com.example.default";
+        std::string selection = "com.example.stale";
+        CHECK(read_targets(-1, fallback, selection) == EBADF && selection.empty());
+        CHECK(read_targets(directory, fallback, selection) == 0 && selection == fallback);
+        const auto config = root / "targets.txt";
+        std::ofstream(config).close();
+        CHECK(read_targets(directory, fallback, selection) == 0 && selection.empty());
+        const std::string full = "com.example.override\n#" + std::string(4074, 'x');
+        CHECK(full.size() == 4096);
+        std::ofstream(config) << full;
+        CHECK(read_targets(directory, fallback, selection) == 0 && selection == full);
+        std::ofstream(config, std::ios::app) << 'x';
+        CHECK(read_targets(directory, fallback, selection) == EFBIG && selection.empty());
+        CHECK(std::filesystem::remove(config));
+        std::filesystem::create_symlink(root / "missing", config);
+        CHECK(read_targets(directory, fallback, selection) != 0 && selection.empty());
+        CHECK(std::filesystem::remove(config));
+        CHECK(mkfifo(config.c_str(), 0600) == 0);
+        CHECK(read_targets(directory, fallback, selection) == EINVAL && selection.empty());
+        CHECK(std::filesystem::remove(config));
+        CHECK(close(directory) == 0);
+    }
     {
         std::ofstream old(root / "dump.cs");
         old << "previous";

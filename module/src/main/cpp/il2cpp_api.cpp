@@ -151,8 +151,8 @@ bool Il2CppApi::load(void* handle, std::string& error, bool translated) {
                 return symbol;
             }
         }
-        // Most runtimes expose every API through the linker. Avoid copying and
-        // indexing their entire ELF symbol/string tables unless lookup needs it.
+        // Build the fallback index once, on the first unresolved API. If all
+        // linker lookups succeed, this binding step skips the table copies.
         if (!dynamic_scanned) {
             dynamic_scanned = true;
             std::string parse_error;

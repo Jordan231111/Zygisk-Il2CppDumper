@@ -2,7 +2,7 @@
 
 Historical September 2026 review. For version 1.5, current dependencies, removal of the unmount option, and Windows/MuMu NativeBridge results, see [the December review](REVIEW_2026-12.md). The older mount-isolation results below describe the tested versions and environments at that time.
 
-Review date: September 13, 2026. The comparison baseline is the former `master`, `aa83f73bdf95e0674541a8ca1824e23eb8f006a7`. The modernization was merged into `master` at `fe77cde73d678dddc48ca43b3b42fb3665b4711e`; subsequent compatibility fixes are recorded in its history. Current module version: **1.4.2**.
+The September 13, 2026 review covered module **1.4.2**. The comparison baseline was the former `master`, `aa83f73bdf95e0674541a8ca1824e23eb8f006a7`. The modernization was merged into `master` at `fe77cde73d678dddc48ca43b3b42fb3665b4711e`. The last section covers the later 1.4.3 installer change.
 
 This is an engineering review with build, sanitizer, synthetic runtime and authorized application evidence. It is not a guarantee that every protected Unity runtime, root provider or device behaves identically.
 
@@ -70,9 +70,11 @@ The ordinary workflow remains:
 
 Every successful workflow publishes exactly one artifact, `zygisk.zip`. Normal manual downloads compile Release for all four ABIs and validate the ZIP. Pushes/PRs and manual runs with `full_validation` enabled also require host tests, Debug/lint, static analysis and emulator checks to pass. Test diagnostics remain in the workflow logs.
 
-The runtime configuration helper is optional. A user who has created `targets.txt` has deliberately selected an override; the installer preserves it and now explains how to return to the build target. Mount isolation is also optional. The [public Zygisk API](https://raw.githubusercontent.com/topjohnwu/zygisk-module-sample/master/module/jni/zygisk.hpp) specifies that this option requests provider unmounting during specialization. It can affect other modules' mounts in selected processes, so it is not silently enabled for everyone.
+In the reviewed version, a preserved `targets.txt` took precedence over the package selected at build time. The installer explained how to return to the build target. Mount isolation was optional because a request through the [public Zygisk API](https://raw.githubusercontent.com/topjohnwu/zygisk-module-sample/master/module/jni/zygisk.hpp) could also affect other modules in the selected processes.
 
-GitHub's [direct-file artifact option](https://github.com/actions/upload-artifact#upload-an-individual-file-unzipped) prevents accidental ZIP nesting. Both automatic and manual workflow artifacts were downloaded, checksum-verified and installed through Magisk. Local and CI ZIPs need not be byte-identical across operating systems; their payload structure and runtime behavior were checked independently. The local `zygisk.zip` alias is byte-identical to that local build's versioned Release ZIP. A final manual build selected Neural Cloud, showed that target in module details and selected it without any `targets.txt`; it dumped successfully on Android 17 after enabling the optional mount-isolation feature required by that test environment.
+The September workflow used GitHub's [direct-file artifact option](https://github.com/actions/upload-artifact#upload-an-individual-file-unzipped) to publish the module ZIP without an outer archive. The automatic and manual artifacts were downloaded, checksum-verified and installed through Magisk. The local `zygisk.zip` matched that build's versioned Release ZIP byte for byte. The review compared the local and CI builds separately for package structure and runtime behavior.
+
+The manual Neural Cloud build used the package shown in module details with no `targets.txt` override. It completed an export on Android 17 with mount isolation enabled. The report records no comparison with isolation disabled on that device, so it cannot establish whether Neural Cloud required the option.
 
 ## Expanded runtime evidence
 
@@ -91,7 +93,7 @@ The following are real app-process dumps, not synthetic Unity-version claims. Ra
 
 All seven successful apps had zero invalid-name diagnostics. Native addresses remain unavailable for some methods: Neural Cloud has 9,882 such entries and Seven Knights has 1,492; the dumper does not guess addresses for them. Their complete output was identical before and after the review fixes after normalizing ASLR-dependent virtual addresses, across the applicable device/AVD comparisons. All 240,672 original nonzero RVAs from Rust Axion and OnceWorld remained present.
 
-For Slayer Legend and Idle Poseidon on the stock Android 17 AVD, the same binary with mount isolation **off** exited before dumping. With it **on**, both completed on three repeated launches; a downloaded CI build also succeeded. This supports a concrete compatibility benefit in this environment. It does not establish invisible instrumentation or unrestricted gameplay/protection compatibility.
+On the stock Android 17 AVD, Slayer Legend and Idle Poseidon exited before export with mount isolation **off**. With the same module binary and isolation **on**, both completed exports on three launches each. A downloaded CI build also completed the test. These results cover startup and export on that AVD. Gameplay stability was outside the test scope.
 
 ## Architecture and stress coverage
 
@@ -122,9 +124,9 @@ A separate three-launch comparison on the provided device, before and after the 
 | Slayer Legend | 1,299 (1,164–1,352) | 1,251 (1,225–1,455) |
 | Idle Poseidon | 565 (539–790) | 684 (600–706) |
 
-These small samples have variable app startup/cache/scheduling state. Some medians increased; they do not prove that CPU overhead is optimal or unchanged. Correctness and preservation of output took priority. The isolated equal-output staging benchmark retained its substantial memory improvement: 109,504–109,520 KiB versus 1,392 KiB peak RSS, with comparable elapsed time. That measurement concerns staging only, not whole-game RSS.
+The three-launch medians moved in both directions. Startup, cache state and scheduling varied between runs. In a separate benchmark that wrote the same output, peak RSS was 109,504–109,520 KiB with buffering and 1,392 KiB with streaming. The benchmark isolated output staging. It did not measure whole-app memory use or CPU overhead.
 
-Confidence is high in the documented package-to-Magisk workflow, checked native components and the tested app/ABI paths. Confidence is necessarily lower for unknown protected runtimes, vendor translation and concurrent runtime teardown. OXIDE is a precise known unsupported case, not a successful dump claim. The project is a tested release for its documented scope; “best possible,” universally undetectable and universally compatible would be unsupported claims.
+Seven of the eight app versions in the [September matrix](#expanded-runtime-evidence) produced a dump. OXIDE 1.13.11915 did not. This review did not establish compatibility with other runtime layouts, vendor translation layers or concurrent runtime teardown.
 
 ## Newest Unity formats and useful next targets
 
@@ -167,6 +169,6 @@ Both routes passed at `4202edf`: the [default manual run](https://github.com/Jor
 
 ## Optional CI unmount selection (v1.4.3)
 
-The manual workflow now exposes an unchecked **Unmount module files in target apps** option. Local builds use `-PunmountModules=true`; the default is `false`. The choice is stored in `module.prop`, and the installer creates or removes the existing runtime `unmount` flag with Magisk's normal permission helper. Each installation applies the new ZIP's selection, including turning off a previously enabled flag. Target and verbose configuration remain preserved. The installer and module description display the selection. This adds no native code, dependencies, emulator steps or extra artifacts to manual builds.
+Version 1.4.3 offered an optional **Unmount module files in target apps** setting, disabled by default. The installer applied the ZIP's selection on each installation and preserved the target list and verbose setting. Version 1.5 removed the option. See the [December review](REVIEW_2026-12.md#compatibility-after-removing-the-unmount-option) for the scope of the follow-up tests.
 
 Local Release builds passed with the setting off, on, then omitted to verify the default and incremental packaging. The on/off archives differed only in `module.prop`; all four native payloads were byte-identical. The packaged installer passed 12 fresh/upgrade/in-place configuration cases plus invalid input in an isolated POSIX shell harness with Magisk helper stubs. Existing target/debug settings were preserved. The archive verifier rejects a mismatched selection, and Gradle rejects invalid boolean values. These are packaging/installer checks; the previously tested unmount runtime is unchanged. The supplied ADB endpoint was unavailable during this follow-up, so no new device-installation claim is made. Temporary installer fixtures were removed.
