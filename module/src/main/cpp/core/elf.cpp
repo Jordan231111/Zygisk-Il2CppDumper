@@ -144,7 +144,10 @@ bool parse_dynamic(const Image& image, const ReadMemory& read,
             break;
         }
     }
-    if (!terminated || syment != sizeof(S) || strsz == 0 || strsz > kMaxStrings)
+    // An absent table otherwise looks like RVA zero in an image with a
+    // readable header, and may silently yield an empty index.
+    if (!terminated || !symtab || !strtab || syment != sizeof(S) || strsz == 0 ||
+        strsz > kMaxStrings)
         return fail(error, "invalid dynamic table/string size");
     const auto strings_address = dynamic_pointer(image, strtab, static_cast<size_t>(strsz));
     const auto symbols_address = dynamic_pointer(image, symtab, sizeof(S));
@@ -250,16 +253,18 @@ std::unordered_map<std::string, uint64_t> parse_file(std::span<const std::byte> 
         fail(error, "missing/invalid section table");
         return {};
     }
+    size_t remaining_symbols = kMaxSymbols;
     for (size_t i = 0; i < header->shnum; ++i) {
         const auto section = view.at<Sh>(static_cast<size_t>(header->shoff) + i * sizeof(Sh));
         if (!section || section->type != 2)
             continue;
         if (section->entsize != sizeof(S) || section->size % sizeof(S) != 0 ||
-            section->size / sizeof(S) > kMaxSymbols || section->link >= header->shnum ||
+            section->size / sizeof(S) > remaining_symbols || section->link >= header->shnum ||
             section->offset > bytes.size() || section->size > bytes.size() - section->offset) {
             fail(error, "invalid symbol section");
             return {};
         }
+        remaining_symbols -= static_cast<size_t>(section->size / sizeof(S));
         const auto strings =
             view.at<Sh>(static_cast<size_t>(header->shoff) + size_t(section->link) * sizeof(Sh));
         if (!strings || strings->type != 3 || strings->size > kMaxStrings ||

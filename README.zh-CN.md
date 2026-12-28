@@ -132,7 +132,7 @@ python scripts/pull_dump.py --serial DEVICE \
   --source /data/user/0/PACKAGE/files/dump.cs --output dump.cs
 ```
 
-收集辅助脚本会校验 SHA-256，传输失败时会保留已有的本地输出；它会避免在 root shell 中发生换行符转换。
+收集辅助脚本要求源文件是非空的普通文件。脚本会保留原有换行符，校验 SHA-256，只有验证通过才会替换已有的本地文件。
 
 创建 `/data/adb/modules/zygisk_il2cppdumper/verbose` 可在下次启动时记录每个镜像的进度。删除它即可恢复普通日志。与当前进程和输出路径对应的 `stage=complete` 日志表示文件已写入目标位置。请结合类和方法的数量、`unavailable_addresses` 以及 `invalid_names` 判断导出结果。即使导出完成，仍可能缺少部分方法地址或类型信息。
 

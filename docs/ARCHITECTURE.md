@@ -47,6 +47,6 @@ Metadata and code registrations remain owned by IL2CPP. The dumper does not need
 
 The implementation stays in C/C++ because it shares the Zygisk/Android ABI and does not justify a second Rust compiler/FFI pipeline. Small bounded components, explicit ownership and sanitizers address the observed parser problems without a complete rewrite.
 
-The assembly list is copied through the kernel and checked for stable address, count and contents, with three bounded attempts. Image/name pairs are cached once per dump. Name-cache string payload is capped at 8 MiB and type-cache string payload at 32 MiB, in addition to entry and output limits. These checks reduce known races and resource amplification; they do not lock the runtime against teardown.
+The assembly list is copied through the kernel and checked for stable address, count and contents, with three bounded attempts. The image snapshot and the name cache each have an 8 MiB string budget. The type cache has a 32 MiB string budget. The 1 GiB file limit includes all headers. Each class has a 16 MiB formatting limit. These checks bound stored text independently of container overhead. They do not lock the runtime against teardown.
 
 Some tested Unity 2021 and 2022 builds access corlib through a global offset table (GOT) entry. The ARM64 profile accounts for that extra lookup and permits at most two data loads. Other builds of the same Unity version may use different patterns.

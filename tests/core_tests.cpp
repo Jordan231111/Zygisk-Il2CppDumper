@@ -177,8 +177,8 @@ int main(int argc, char** argv) {
         const auto config = root / "targets.txt";
         std::ofstream(config).close();
         CHECK(read_targets(directory, fallback, selection) == 0 && selection.empty());
-        const std::string full = "com.example.override\n#" + std::string(4074, 'x');
-        CHECK(full.size() == 4096);
+        std::string full = "com.example.override\n#";
+        full.resize(4096, 'x');
         std::ofstream(config) << full;
         CHECK(read_targets(directory, fallback, selection) == 0 && selection == full);
         std::ofstream(config, std::ios::app) << 'x';
@@ -187,9 +187,22 @@ int main(int argc, char** argv) {
         std::filesystem::create_symlink(root / "missing", config);
         CHECK(read_targets(directory, fallback, selection) != 0 && selection.empty());
         CHECK(std::filesystem::remove(config));
-        CHECK(mkfifo(config.c_str(), 0600) == 0);
+        CHECK(std::filesystem::create_directory(config));
         CHECK(read_targets(directory, fallback, selection) == EINVAL && selection.empty());
         CHECK(std::filesystem::remove(config));
+        const int fifo = mkfifo(config.c_str(), 0600);
+#if defined(__ANDROID__)
+        // Some Android shell domains cannot create named pipes. The directory
+        // test above still covers nonregular files. Both Linux CI jobs require FIFO coverage.
+        if (fifo != 0 && (errno == EACCES || errno == EPERM)) {
+            std::cout << "FIFO creation denied by Android (errno=" << errno << ")\n";
+        } else
+#endif
+        {
+            CHECK(fifo == 0);
+            CHECK(read_targets(directory, fallback, selection) == EINVAL && selection.empty());
+            CHECK(std::filesystem::remove(config));
+        }
         CHECK(close(directory) == 0);
     }
     {
@@ -200,6 +213,16 @@ int main(int argc, char** argv) {
         AtomicOutput output(dir);
         CHECK(output.good());
         CHECK(output.write("unfinished"));
+    }
+    CHECK(read_file(root / "dump.cs") == "previous");
+    {
+        AtomicOutput limited(dir, "dump.cs", 10);
+        CHECK(limited.write("header"));
+        CHECK(limited.write("data"));
+        CHECK(limited.write({}));
+        CHECK(!limited.write("!"));
+        CHECK(limited.bytes() == 10);
+        CHECK(!limited.commit());
     }
     CHECK(read_file(root / "dump.cs") == "previous");
     CHECK(std::distance(std::filesystem::directory_iterator(root),
@@ -216,6 +239,10 @@ int main(int argc, char** argv) {
     }
     {
         AtomicOutput output(dir, std::string("dump.cs\0suffix", 14));
+        CHECK(!output.good());
+    }
+    {
+        AtomicOutput output(root.string() + '\0' + "ignored");
         CHECK(!output.good());
     }
     {

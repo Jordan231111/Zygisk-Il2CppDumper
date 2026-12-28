@@ -98,6 +98,24 @@ template <class H, class P, class D, class S, class Sh, class Word> void exercis
     parse(true);
     std::string error;
     CHECK(file_symbols(data, error).at("il2cpp_test") == 1280);
+    {
+        // Aliased sections must share the file-wide iteration budget. Only a
+        // small amount of backing data is needed to describe many entries.
+        auto repeated = header;
+        repeated.shnum = 1027;
+        auto table = symbols;
+        table.offset = repeated.shoff + repeated.shnum * sizeof(Sh);
+        table.size = 1024 * sizeof(S);
+        data.resize(static_cast<size_t>(table.offset + table.size));
+        put(data, 0, repeated);
+        auto* section = data.data() + repeated.shoff;
+        for (size_t i = 1; i < repeated.shnum; ++i)
+            if (i != 2)
+                std::memcpy(section + i * sizeof(Sh), &table, sizeof(table));
+        CHECK(file_symbols(data, error).empty());
+        CHECK(error == "invalid symbol section");
+        data = original;
+    }
     auto invalid_section = symbol;
     invalid_section.section = 9000;
     put(data, 768 + sizeof(S), invalid_section);
@@ -122,6 +140,14 @@ template <class H, class P, class D, class S, class Sh, class Word> void exercis
     parse(true);
     data = original;
     auto bad_entries = entries;
+    for (size_t slot : {0U, 2U}) {
+        bad_entries = entries;
+        bad_entries[slot].tag = 1; // Remove DT_SYMTAB or DT_STRTAB.
+        put(data, 512, bad_entries);
+        parse(false);
+        data = original;
+    }
+    bad_entries = entries;
     bad_entries[5].tag = 1;
     put(data, 512, bad_entries);
     parse(false);

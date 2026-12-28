@@ -5,6 +5,7 @@ import pathlib
 import secrets
 import shlex
 import subprocess
+import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--serial', required=True)
@@ -46,6 +47,12 @@ try:
         script = f'cd {remote} && export TMPDIR={remote} LD_LIBRARY_PATH=. && {shlex.join(command)}'
         subprocess.run(adb + ['shell', script], check=True, timeout=30)
 finally:
+    failure = sys.exception()
     cleanup = f'cd {remote} && rm -f {shlex.join(files)} && cd .. && rmdir {remote}'
-    subprocess.run(adb + ['shell', cleanup], check=True, timeout=15)
+    try:
+        subprocess.run(adb + ['shell', cleanup], check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as error:
+        if failure is None:
+            raise
+        failure.add_note(f'Also failed to clean the test directory {remote}: {error}')
 print(f'All synthetic native tests passed on {args.serial}')

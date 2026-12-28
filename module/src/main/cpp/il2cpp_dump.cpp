@@ -26,8 +26,8 @@ constexpr size_t kMaxAssemblies = 65536;
 constexpr size_t kMaxClassesPerImage = 1000000;
 constexpr size_t kMaxMembersPerClass = 65536;
 constexpr size_t kMaxParameters = 4096;
-constexpr std::streamoff kMaxClassBytes = 16 * 1024 * 1024;
-constexpr size_t kMaxOutputBytes = 1024ULL * 1024 * 1024;
+constexpr size_t kMaxClassBytes = 16 * 1024 * 1024;
+constexpr size_t kMaxImageNameBytes = 8 * 1024 * 1024;
 constexpr size_t kMaxNameBytes = 65536;
 constexpr size_t kMaxNameCacheBytes = 8 * 1024 * 1024;
 constexpr size_t kMaxTypeCacheBytes = 32 * 1024 * 1024;
@@ -344,10 +344,8 @@ class Writer {
         void* iterator = nullptr;
         size_t count = 0;
         while (auto* interface = api_.class_get_interfaces(klass, &iterator)) {
-            if (out.tellp() > kMaxClassBytes) {
-                error = "class output size limit exceeded";
+            if (!check_output(out))
                 return false;
-            }
             if (++count > kMaxMembersPerClass) {
                 error = "interface iterator limit exceeded";
                 return false;
@@ -365,18 +363,9 @@ class Writer {
         if (!methods(out, klass))
             return false;
         out << "}\n";
-        if (out.tellp() > kMaxClassBytes) {
-            error = "class output size limit exceeded";
+        if (!check_output(out))
             return false;
-        }
-        if (!error.empty())
-            return false;
-        auto text = out.str();
-        if (text.size() > kMaxOutputBytes - std::min(kMaxOutputBytes, output_.bytes())) {
-            error = "output size limit exceeded";
-            return false;
-        }
-        if (!output_.write(text)) {
+        if (!output_.write(out.view())) {
             error = output_.error();
             return false;
         }
@@ -477,14 +466,24 @@ class Writer {
     std::string error;
 
   private:
+    bool check_output(const std::ostringstream& out) {
+        if (!error.empty())
+            return false;
+        if (!out)
+            error = "class formatting failed";
+        else if (out.view().size() > kMaxClassBytes)
+            error = "class output size limit exceeded";
+        else if (Clock::now() > deadline_)
+            error = "dump deadline exceeded";
+        return error.empty();
+    }
+
     bool fields(std::ostringstream& out, Il2CppClass* klass, bool is_enum) {
         void* iterator = nullptr;
         size_t count = 0;
         while (auto* field = api_.class_get_fields(klass, &iterator)) {
-            if (out.tellp() > kMaxClassBytes) {
-                error = "class output size limit exceeded";
+            if (!check_output(out))
                 return false;
-            }
             if (++count > kMaxMembersPerClass) {
                 error = "field iterator limit exceeded";
                 return false;
@@ -540,10 +539,8 @@ class Writer {
         void* iterator = nullptr;
         size_t count = 0;
         while (const auto* property = api_.class_get_properties(klass, &iterator)) {
-            if (out.tellp() > kMaxClassBytes) {
-                error = "class output size limit exceeded";
+            if (!check_output(out))
                 return false;
-            }
             if (++count > kMaxMembersPerClass) {
                 error = "property iterator limit exceeded";
                 return false;
@@ -602,10 +599,8 @@ class Writer {
             memory_.read_pointers(addresses, pointers);
         }
         for (size_t method_index = 0; method_index < methods.size(); ++method_index) {
-            if (out.tellp() > kMaxClassBytes || Clock::now() > deadline_) {
-                error = "class output size/deadline limit exceeded";
+            if (!check_output(out))
                 return false;
-            }
             const auto* method = methods[method_index];
             const auto pointer = pointers[method_index];
             if (pointer && (maps_.executable(pointer) || api_.executable(pointer, maps_))) {
@@ -631,10 +626,8 @@ class Writer {
                 return false;
             }
             for (uint32_t i = 0; i < parameters; ++i) {
-                if (out.tellp() > kMaxClassBytes) {
-                    error = "class output size limit exceeded";
+                if (!check_output(out))
                     return false;
-                }
                 if (i != 0)
                     out << ", ";
                 const auto* parameter = api_.method_get_param(method, i);
@@ -815,14 +808,19 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     const auto started = Clock::now();
     Writer writer(api, output, reinterpret_cast<uintptr_t>(info.dli_fbase));
     writer.calibrate_method_layout();
-    output.write("// Zygisk-Il2CppDumper: live runtime API dump\n// Metadata and registrations are "
-                 "supplied by IL2CPP; no private metadata layout is assumed.\n");
+    if (!output.write(
+            "// Zygisk-Il2CppDumper: live runtime API dump\n// Metadata and registrations are "
+            "supplied by IL2CPP; no private metadata layout is assumed.\n")) {
+        LOGE("stage=output fatal=%s", output.error().c_str());
+        return false;
+    }
     struct ImageSnapshot {
         const Il2CppImage* image;
         std::string name;
     };
     std::vector<ImageSnapshot> images;
     images.reserve(count);
+    size_t image_name_bytes = 0;
     for (size_t i = 0; i < count; ++i) {
         if (!snapshot[i]) {
             LOGE("stage=enumerate fatal=null-assembly index=%zu", i);
@@ -833,7 +831,13 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
             LOGE("stage=enumerate fatal=null-image index=%zu", i);
             return false;
         }
-        images.push_back({image, writer.name(api.image_get_name(image))});
+        auto image_name = writer.name(api.image_get_name(image));
+        if (image_name.size() > kMaxImageNameBytes - image_name_bytes) {
+            LOGE("stage=enumerate fatal=image-name-budget-exceeded");
+            return false;
+        }
+        image_name_bytes += image_name.size();
+        images.push_back({image, std::move(image_name)});
         if (!output.write("// Image " + std::to_string(i) + ": " + images.back().name + "\n")) {
             LOGE("stage=output fatal=%s", output.error().c_str());
             return false;

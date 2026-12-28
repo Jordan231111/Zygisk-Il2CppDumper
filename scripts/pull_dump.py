@@ -6,6 +6,7 @@ import pathlib
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 
 
@@ -29,32 +30,46 @@ def main():
     remote = root('mktemp -d /data/local/tmp/il2cppdumper-export.XXXXXXXXXX')
     if not re.fullmatch(r'/data/local/tmp/il2cppdumper-export\.[A-Za-z0-9]+', remote):
         raise SystemExit('Unexpected staging directory returned by device')
+    staged = remote + '/dump.cs'
     try:
-        staged = remote + '/dump.cs'
         # A private staging directory keeps the copied app data accessible only
         # to root and the ADB shell. adb pull avoids su implementations using a PTY.
         root(f'''set -e
-cp -- {shlex.quote(args.source)} {staged}
+source_path={shlex.quote(args.source)}
+if [ -L "$source_path" ] || [ ! -f "$source_path" ] || [ ! -s "$source_path" ]; then
+    echo 'Expected a nonempty regular output file' >&2
+    exit 1
+fi
+cp -- "$source_path" {staged}
 chmod 600 {staged}
 chcon -R u:object_r:shell_data_file:s0 {remote}
 chown -R {uid}:{uid} {remote}
 ''')
-        digest = root('sha256sum ' + staged).split()[0]
-        if not re.fullmatch('[0-9a-fA-F]{64}', digest):
+        fields = root('sha256sum ' + staged).split(maxsplit=1)
+        if not fields or not re.fullmatch('[0-9a-fA-F]{64}', fields[0]):
             raise SystemExit('Invalid device checksum')
+        digest = fields[0].lower()
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.il2cpp-export-', dir=args.output.parent) as directory:
             local = pathlib.Path(directory) / 'dump.cs'
             subprocess.run(adb + ['pull', staged, str(local)], check=True, timeout=120)
             with local.open('rb') as file:
                 actual = hashlib.file_digest(file, 'sha256').hexdigest()
-            if actual != digest.lower():
+            if local.stat().st_size == 0:
+                raise SystemExit('Empty file received; previous local output preserved')
+            if actual != digest:
                 raise SystemExit('Dump checksum mismatch; previous local output preserved')
             local.chmod(0o600)
             local.replace(args.output)
         print(f'{args.output}: SHA-256 {actual}')
     finally:
-        root('rm -rf -- ' + remote)
+        failure = sys.exception()
+        try:
+            root(f'rm -f -- {staged} && rmdir {remote}')
+        except (OSError, subprocess.SubprocessError) as error:
+            if failure is None:
+                raise
+            failure.add_note(f'Also failed to clean the staging directory {remote}: {error}')
 
 
 if __name__ == '__main__':

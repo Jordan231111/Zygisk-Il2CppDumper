@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 namespace dumper {
 std::string output_filename(std::string_view process) {
     const auto colon = process.find(':');
@@ -28,11 +29,16 @@ std::string output_filename(std::string_view process) {
 }
 
 void AtomicOutput::fail(std::string_view operation) {
+    const int code = errno;
     if (error_.empty())
-        error_ = std::string(operation) + ": " + std::strerror(errno);
+        error_ = std::string(operation) + ": " + std::strerror(code);
 }
-AtomicOutput::AtomicOutput(const std::string& directory, std::string filename)
-    : filename_(std::move(filename)) {
+AtomicOutput::AtomicOutput(const std::string& directory, std::string filename, size_t byte_limit)
+    : filename_(std::move(filename)), byte_limit_(byte_limit) {
+    if (directory.empty() || directory.find('\0') != std::string::npos) {
+        error_ = "invalid output directory";
+        return;
+    }
     if (filename_.empty() ||
         filename_.find_first_of(std::string_view("/\0", 2)) != std::string::npos ||
         filename_ == "." || filename_ == "..") {
@@ -79,7 +85,13 @@ AtomicOutput::~AtomicOutput() {
 bool AtomicOutput::write(std::string_view data) {
     if (!good())
         return false;
-    if (fwrite(data.data(), 1, data.size(), stream_) != data.size()) {
+    if (data.size() > byte_limit_ - bytes_) {
+        error_ = "output size limit exceeded";
+        return false;
+    }
+    if (data.empty())
+        return true;
+    if (fwrite(data.data(), 1, data.size(), stream_) != data.size() || ferror(stream_)) {
         fail("write output");
         return false;
     }
@@ -89,7 +101,7 @@ bool AtomicOutput::write(std::string_view data) {
 bool AtomicOutput::commit() {
     if (!good())
         return false;
-    if (fflush(stream_) != 0 || fsync(fileno(stream_)) != 0) {
+    if (fflush(stream_) != 0 || ferror(stream_) || fsync(fileno(stream_)) != 0) {
         fail("flush output");
         return false;
     }

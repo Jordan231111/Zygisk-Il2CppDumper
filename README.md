@@ -132,7 +132,7 @@ python scripts/pull_dump.py --serial DEVICE \
   --source /data/user/0/PACKAGE/files/dump.cs --output dump.cs
 ```
 
-The collection helper verifies SHA-256 and preserves an existing local output if transfer fails; it avoids newline conversion in root shells.
+The collection helper requires a nonempty regular file. It preserves line endings, verifies SHA-256 and replaces an existing local file only after the checks pass.
 
 Create `/data/adb/modules/zygisk_il2cppdumper/verbose` to log per-image progress on the next launch. Remove it to return to normal logging. A `stage=complete` entry for the current process and output path confirms that the module published the file. Check the class and method counts, `unavailable_addresses`, and `invalid_names` to assess the result. A completed export can still have missing addresses or incomplete type information.
 

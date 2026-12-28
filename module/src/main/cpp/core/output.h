@@ -7,7 +7,8 @@ std::string output_filename(std::string_view process);
 
 class AtomicOutput {
   public:
-    explicit AtomicOutput(const std::string& directory, std::string filename = "dump.cs");
+    explicit AtomicOutput(const std::string& directory, std::string filename = "dump.cs",
+                          size_t byte_limit = 1024ULL * 1024 * 1024);
     ~AtomicOutput();
     AtomicOutput(const AtomicOutput&) = delete;
     AtomicOutput& operator=(const AtomicOutput&) = delete;
@@ -22,6 +23,7 @@ class AtomicOutput {
     int directory_{-1};
     FILE* stream_{};
     std::string filename_, temporary_, error_;
+    const size_t byte_limit_;
     size_t bytes_{};
 };
 } // namespace dumper
