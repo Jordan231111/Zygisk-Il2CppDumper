@@ -11,6 +11,9 @@
 #include <vector>
 
 namespace dumper {
+namespace elf {
+struct Image;
+}
 struct Mapping {
     uintptr_t begin{};
     uintptr_t end{};
@@ -37,6 +40,11 @@ class Maps {
   private:
     std::vector<Mapping> entries_;
 };
+
+// Guest code can be readable but non-executable in a NativeBridge host. Only
+// explicitly translated workers may use ELF PF_X in place of the host's X bit.
+bool executable_address(const Maps& maps, const elf::Image& image, uintptr_t address,
+                        bool translated, size_t size = 1);
 
 // Kernel-assisted reads avoid installing process-wide signal handlers and fail
 // on unmapped memory, including mappings removed after the maps snapshot.

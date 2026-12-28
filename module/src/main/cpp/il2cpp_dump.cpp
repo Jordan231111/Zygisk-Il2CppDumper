@@ -257,7 +257,8 @@ class Writer {
             uintptr_t pointer{}, method{};
             api_.field_get_value(delegate, pointer_field, &pointer);
             api_.field_get_value(delegate, method_field, &method);
-            if (!pointer || !method || !maps_.executable(pointer)) {
+            if (!pointer || !method ||
+                !(maps_.executable(pointer) || api_.executable(pointer, maps_))) {
                 unavailable("invalid-delegate-address");
                 return;
             }
@@ -607,7 +608,7 @@ class Writer {
             }
             const auto* method = methods[method_index];
             const auto pointer = pointers[method_index];
-            if (pointer && maps_.executable(pointer)) {
+            if (pointer && (maps_.executable(pointer) || api_.executable(pointer, maps_))) {
                 out << "\t// RVA: ";
                 if (pointer >= base_ && same_module(pointer))
                     out << "0x" << std::hex << (pointer - base_);
@@ -679,7 +680,7 @@ class Writer {
 bool dump_runtime(void* handle, const std::string& data_directory, const DumpOptions& options) {
     Il2CppApi api;
     std::string error;
-    if (!api.load(handle, error)) {
+    if (!api.load(handle, error, options.translated)) {
         LOGE("stage=resolve fatal=%s", error.c_str());
         return false;
     }
@@ -700,7 +701,8 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     do {
         const auto maps = Maps::read_self();
         const auto read_code = [&](uintptr_t address, void* target, size_t size) {
-            return maps.executable(address) && readiness_memory.read(address, target, size);
+            return api.executable(address, maps, size) &&
+                   readiness_memory.read(address, target, size);
         };
         const auto corlib =
             aarch64_pointer_getter(reinterpret_cast<uintptr_t>(api.get_corlib), read_code);

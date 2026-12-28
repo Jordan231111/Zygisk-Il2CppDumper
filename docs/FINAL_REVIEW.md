@@ -1,5 +1,7 @@
 # Final review and compatibility evidence
 
+Historical September 2026 review. For version 1.5, current dependencies, removal of the unmount option, and Windows/MuMu NativeBridge results, see [the December review](REVIEW_2026-12.md). The older mount-isolation results below describe the tested versions and environments at that time.
+
 Review date: September 13, 2026. The comparison baseline is the former `master`, `aa83f73bdf95e0674541a8ca1824e23eb8f006a7`. The modernization was merged into `master` at `fe77cde73d678dddc48ca43b3b42fb3665b4711e`; subsequent compatibility fixes are recorded in its history. Current module version: **1.4.2**.
 
 This is an engineering review with build, sanitizer, synthetic runtime and authorized application evidence. It is not a guarantee that every protected Unity runtime, root provider or device behaves identically.

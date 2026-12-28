@@ -51,7 +51,7 @@ void run_native(const WorkerContext& context) {
         const bool fallback = Clock::now() >= next_fallback;
         if (fallback)
             next_fallback = Clock::now() + std::chrono::seconds(1);
-        if (void* handle = discover_il2cpp(fallback)) {
+        if (void* handle = discover_il2cpp(fallback, true, context.options.translated)) {
             struct Handle {
                 void* value;
                 ~Handle() { xdl_close(value); }
@@ -300,6 +300,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     context->options.process = *process;
     context->options.timeout_seconds = request->timeout;
     context->options.verbose = request->verbose != 0;
+    context->options.translated = true;
     return start_worker(std::move(context)) ? JNI_VERSION_1_6 : JNI_ERR;
 }
 } // namespace dumper

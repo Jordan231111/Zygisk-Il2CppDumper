@@ -4,4 +4,3 @@ version=${version}
 versionCode=${versionCode}
 author=${author}
 description=${description}
-unmountModules=${unmountModules}

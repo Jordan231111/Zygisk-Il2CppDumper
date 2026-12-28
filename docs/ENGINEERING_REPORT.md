@@ -1,5 +1,7 @@
 # Engineering report — Zygisk-Il2CppDumper modernization
 
+Historical September report. See [the December 2026 review](REVIEW_2026-12.md) for version 1.5, current dependencies and Windows/MuMu results.
+
 The September 13 [final review](FINAL_REVIEW.md) contains the former-master comparison, expanded application/architecture tests, version 1.4.2 updates and final limitations. The measurements below document the initial modernization.
 
 Audit date: September 11, 2026. Original revision: `aa83f73bdf95e0674541a8ca1824e23eb8f006a7`. Work branch: `modernization/android-il2cpp`. The clone includes the complete original `master` history, not a shallow export. Changes are separated into audit, toolchain, dependency, parser/test, runtime, CI and documentation commits.

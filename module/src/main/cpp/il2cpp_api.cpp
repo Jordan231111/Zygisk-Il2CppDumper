@@ -89,8 +89,12 @@ bool Il2CppApi::can_calibrate_methods() const {
     return class_from_name && class_get_field_from_name && field_static_get_value &&
            field_get_value && object_get_class && runtime_class_init;
 }
-bool Il2CppApi::load(void* handle, std::string& error) {
+bool Il2CppApi::executable(uintptr_t address, const Maps& maps, size_t size) const {
+    return executable_address(maps, module_image, address, translated_, size);
+}
+bool Il2CppApi::load(void* handle, std::string& error, bool translated) {
     error.clear();
+    translated_ = translated;
     if (native_handle_) {
         dlclose(native_handle_);
         native_handle_ = nullptr;
@@ -150,13 +154,13 @@ bool Il2CppApi::load(void* handle, std::string& error) {
     auto resolve = [&](const char* name) -> void* {
         if (native_handle_) {
             auto* symbol = dlsym(native_handle_, name);
-            if (symbol && maps.executable(reinterpret_cast<uintptr_t>(symbol))) {
+            if (symbol && executable(reinterpret_cast<uintptr_t>(symbol), maps)) {
                 ++native_count;
                 return symbol;
             }
         }
         const auto it = dynamic.find(name);
-        if (it != dynamic.end() && maps.executable(it->second)) {
+        if (it != dynamic.end() && executable(it->second, maps)) {
             ++dynamic_count;
             return reinterpret_cast<void*>(it->second);
         }
@@ -177,7 +181,7 @@ bool Il2CppApi::load(void* handle, std::string& error) {
 #define API(result, name, parameters, required)                                                    \
     if (!name) {                                                                                   \
         const auto it = symbols.find("il2cpp_" #name);                                             \
-        if (it != symbols.end() && maps.executable(it->second)) {                                  \
+        if (it != symbols.end() && executable(it->second, maps)) {                                 \
             name = reinterpret_cast<decltype(name)>(it->second);                                   \
             ++file_count;                                                                          \
         }                                                                                          \

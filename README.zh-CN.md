@@ -2,14 +2,14 @@
 
 [English](README.md) | **简体中文**
 
-从 IL2CPP 应用在运行时导出 il2cpp 数据，可绕过保护、加密与混淆。**需要已 Root 的 Android 设备，并安装 Magisk 且启用 Zygisk。**
+从运行中的 Android IL2CPP 应用导出类型、成员和可用的原生方法地址。**需要 Root 权限和正常工作的 Zygisk 提供程序**（Magisk，或 KernelSU/APatch 上的兼容实现）。兼容性取决于应用的运行时，不能保证支持所有应用。
 
 ## 使用步骤
 
 1. **Fork 本仓库**，然后在你的 Fork 中打开 **Actions → Build and test → Run workflow**。如果 GitHub 提示，请先启用 workflows。
-2. 输入应用的**包名**（例如 `com.example.game`）。有需要时可勾选 **Unmount module files in target apps**（卸载目标应用中的模块挂载），否则保持未勾选，然后运行工作流。
+2. 输入应用的**包名**（例如 `com.example.game`），然后运行工作流。
 3. 打开成功的运行记录，从 artifacts 中下载 **`zygisk.zip`**。
-4. 在 **Magisk → 模块 → 从本地安装** 中选择 `zygisk.zip`，然后**重启设备**。
+4. 在 Root 管理器的**模块 → 从本地安装**中选择 `zygisk.zip`，然后**重启设备**。
 5. **打开目标应用**，等待导出完成。
 6. 使用有 **Root 权限的文件管理器**，从以下位置复制 `dump.cs`：
 
@@ -19,20 +19,20 @@
 
    将 `PACKAGE` 替换为第 2 步中输入的包名。
 
-已有模块 ZIP？请直接从第 4 步开始。部分加固应用仍不受支持，详见[测试结果与已知限制](docs/FINAL_REVIEW.md)。[报告问题](https://github.com/Jordan231111/Zygisk-Il2CppDumper/issues)。
+已有模块 ZIP？请直接从第 4 步开始。无需模块卸载复选框或运行时开关。详见[当前评审与测试限制](docs/REVIEW_2026-12.md)以及[历史测试记录](docs/FINAL_REVIEW.md)。[报告问题](https://github.com/Jordan231111/Zygisk-Il2CppDumper/issues)。
 
 ---
 
 <details>
 <summary>本地构建（不使用 GitHub Actions）</summary>
 
-需要 JDK 25 LTS（已用 Temurin 25.0.4.1 测试）、Python 3.11+ 和 Android SDK 工具。JDK 21 也可以构建本项目。Gradle 由带校验和验证的 wrapper 提供。
+需要 JDK 25 LTS、Python 3.11+ 和 Android SDK 工具。JDK 21 也可以构建本项目。Gradle 由带校验和验证的 wrapper 提供。
 
 ```sh
 git clone --branch master --recurse-submodules https://github.com/Jordan231111/Zygisk-Il2CppDumper.git
 cd Zygisk-Il2CppDumper
 
-android sdk install platforms/android-37.0
+android sdk install platforms/android-37.2
 android sdk install build-tools/37.0.0
 android sdk install ndk/30.0.16248370
 
@@ -40,21 +40,27 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 # 如有需要，请将 ANDROID_HOME 指向你的 SDK 目录，将 JAVA_HOME 指向你的 JDK。
-./gradlew :module:assembleRelease -PtargetPackage=com.example.authorizedapp
+./gradlew :module:assembleRelease '-PtargetPackage=com.example.authorizedapp'
 ```
 
-固定版本构建使用 AGP 9.4.0、Gradle 9.7.1、NDK r30、CMake 4.4.3 和 Ninja 1.13.2。请激活虚拟环境，以便 AGP 能在 `PATH` 中找到固定版本的 CMake/Ninja。Windows 用户可以激活 `.venv\Scripts\activate` 并调用 `gradlew.bat`。
+固定版本构建使用 AGP 9.5.3、Gradle 9.9.4、NDK r30、CMake 4.5.2 和 Ninja 1.13.2。请激活虚拟环境，以便 AGP 能在 `PATH` 中找到 CMake/Ninja。KGP 2.5.0 仅用于修正 AGP 构建插件与 Gradle 9.9 的兼容性；模块仍禁用 Kotlin。
 
-输出为 `out/zygisk-il2cppdumper-v1.4.3-release.zip`，`:module:assembleDebug` 则对应 Debug 版 ZIP。这些都是 Magisk 模块，不是 APK。Release 和 Debug 都会隔离各自的 C++ 符号并静态链接 C++ 运行时。Debug 在 AGP 打包剥离步骤之前保留原生调试信息；未剥离的二进制文件位于 `module/build/intermediates/cxx/` 下。
+Windows 用户请使用 `.venv\Scripts\python.exe` 和 `gradlew.bat`，将整个 `'-PtargetPackage=com.example.authorizedapp'` 参数用引号括起，并将 `.venv\Scripts` 加入当前 shell 的 `PATH`。运行以下命令，将输出的 `cmake.dir` 行加入被 Git 忽略的 `local.properties`，保留现有 `sdk.dir`：
 
-如需启用与 CI 复选框相同的可选卸载设置，请在构建命令中添加 `-PunmountModules=true`。默认值为 `false`。
+```powershell
+.\.venv\Scripts\python.exe -c "import cmake, pathlib; print('cmake.dir=' + pathlib.Path(cmake.CMAKE_BIN_DIR).parent.as_posix())"
+```
+
+这可避免 AGP 将 Windows pip 启动器误识别为不存在的 `.venv/bin/cmake.exe`。设置 `ANDROID_HOME` 和 `JAVA_HOME` 指向 SDK 与 JDK。
+
+输出为 `out/zygisk-il2cppdumper-v1.5.0-release.zip`，`:module:assembleDebug` 则对应 Debug 版 ZIP。这些都是 Magisk 模块，不是 APK。Release 和 Debug 都会隔离各自的 C++ 符号并静态链接 C++ 运行时。Debug 在 AGP 打包剥离步骤之前保留原生调试信息；未剥离的二进制文件位于 `module/build/intermediates/cxx/` 下。
 
 Release 构建还会生成 `out/zygisk.zip`，它是带版本号的 Release 模块的字节一致副本。两种支持的构建方式使用同一个 Gradle 打包任务：
 
 - **本地：**运行上面的 Release 命令，然后安装 `out/zygisk.zip`。
 - **GitHub Actions：**按本页顶部的步骤操作。手动运行默认构建 Release ZIP。普通下载保持 **full_validation** 未勾选即可。每次成功运行只发布 `zygisk.zip`；诊断详情保留在工作流日志中。
 
-该库没有 Java/Kotlin/AndroidX 运行时依赖。编译 SDK 为 37；原生 Zygisk 模块会继承目标应用的 Android 行为，无法改变应用自身的 target SDK。
+该库没有 Java/Kotlin/AndroidX 运行时依赖。编译 SDK 为 37.2；原生 Zygisk 模块会继承目标应用的 Android 行为，无法改变应用自身的 target SDK。
 
 </details>
 
@@ -87,25 +93,23 @@ python scripts/set_targets.py --serial DEVICE com.example.gameone com.example.ga
 </details>
 
 <details>
-<summary>高级安装与模块挂载选项</summary>
+<summary>ADB 安装与升级</summary>
 
 在明确选定的设备上通过 ADB 安装：
 
 ```sh
-adb -s DEVICE push out/zygisk-il2cppdumper-v1.4.3-release.zip /data/local/tmp/il2cppdumper.zip
+adb -s DEVICE push out/zygisk-il2cppdumper-v1.5.0-release.zip /data/local/tmp/il2cppdumper.zip
 adb -s DEVICE shell su -c 'magisk --install-module /data/local/tmp/il2cppdumper.zip'
 adb -s DEVICE reboot
 ```
 
-CI 中的 **Unmount module files in target apps** 复选框（或本地的 `-PunmountModules=true`）会在安装 ZIP 时设置该选项。**每次新安装都以该 ZIP 的选择为准：**安装未勾选的构建会关闭此选项，即使之前已启用。Magisk 安装日志和模块说明会显示构建时的选择。该选项作用于所有选定的目标，包括 `targets.txt` 覆盖列表中的应用。
-
-如需在安装后修改，可使用下面的辅助脚本。该命令也会用传入的包名替换目标列表；修改后请强制停止并重新启动这些应用：
+KernelSU 用户请用其模块安装器替换 Magisk 安装命令：
 
 ```sh
-python scripts/set_targets.py --serial DEVICE --unmount on com.example.authorizedapp
+adb -s DEVICE shell su -c '/data/adb/ksu/bin/ksud module install /data/local/tmp/il2cppdumper.zip'
 ```
 
-该可选项会在配置和桥接载荷复制完成后，调用公开的 `FORCE_DENYLIST_UNMOUNT` API。它会影响所选应用进程中的模块挂载，并可能干扰其他需要这些挂载的模块。默认关闭；用 `--unmount off` 可关闭。它不保证能通过 root、模拟器、Zygisk 或调试检测。常规导出不附加调试器、不修改应用代码；只有当主要内核读取路径失败时才会打开 `/proc/self/mem`。非目标进程会卸载本模块。
+1.5 版移除了本模块的可选卸载请求。升级会保留 `targets.txt`、`verbose`，并清理旧的 `unmount` 标志。提供程序自身的排除列表和挂载设置仍由 Root 管理器控制。应用若拒绝当前设备或插桩环境，仍可能在导出前退出；移除开关不能保证解决这些限制。
 
 更新模块二进制文件需要重启。切勿在依赖 native-bridge 转译的模块中只替换其中一个 ABI。
 
@@ -155,8 +159,9 @@ cmake -S . -B build/host -G Ninja -DDUMPER_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Debu
 cmake --build build/host
 ctest --test-dir build/host --output-on-failure
 python scripts/check_format.py
+python -O -m unittest discover -s tests -p 'test_*.py' -v
 ./gradlew :module:assembleDebug :module:assembleRelease :module:lint --warning-mode=fail
-python scripts/verify_module.py out/zygisk-il2cppdumper-v1.4.3-release.zip \
+python scripts/verify_module.py out/zygisk-il2cppdumper-v1.5.0-release.zip \
   --readelf "$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 ```
 

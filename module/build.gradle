@@ -10,15 +10,20 @@ def targetPackage = providers.gradleProperty('targetPackage').orElse('com.game.p
 if (!(targetPackage ==~ /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+/)) {
     throw new GradleException('targetPackage must be an Android package name')
 }
-def unmountModules = providers.gradleProperty('unmountModules').orElse('false').get()
-if (!(unmountModules in ['true', 'false'])) {
-    throw new GradleException('unmountModules must be true or false')
-}
+def moduleProperties = [
+        id: magiskModuleId, name: moduleName, version: moduleVersion,
+        versionCode: moduleVersionCode, author: moduleAuthor,
+        description: "${moduleDescription} Default target: ${targetPackage}.".toString()
+]
 
 android {
     namespace = 'zygisk.il2cppdumper'
     enableKotlin = false
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     buildToolsVersion = '37.0.0'
     ndkVersion = providers.gradleProperty('ndkVersion').orElse('30.0.16248370').get()
     defaultConfig {
@@ -37,7 +42,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file('src/main/cpp/CMakeLists.txt')
-            version = providers.gradleProperty('cmakeVersion').orElse('4.4.3').get()
+            version = providers.gradleProperty('cmakeVersion').orElse('4.5.2').get()
         }
     }
     buildFeatures {
@@ -53,16 +58,13 @@ androidComponents {
         def stage = rootProject.layout.buildDirectory.dir("magisk/${variant.name}")
         def prepare = tasks.register("prepareMagiskFiles${suffix}", Sync) {
             dependsOn(aar)
-            inputs.property('unmountModules', unmountModules)
+            inputs.properties(moduleProperties)
             into(stage)
             from(rootProject.file('template/magisk_module')) {
                 exclude 'module.prop'
             }
             from(rootProject.file('template/magisk_module/module.prop')) {
-                expand(id: magiskModuleId, name: moduleName, version: moduleVersion,
-                        versionCode: moduleVersionCode, author: moduleAuthor,
-                        unmountModules: unmountModules,
-                        description: "${moduleDescription} Default target: ${targetPackage}. Unmount on install: ${unmountModules == 'true' ? 'on' : 'off'}.")
+                expand(moduleProperties)
                 filter(FixCrLfFilter, eol: FixCrLfFilter.CrLf.newInstance('lf'))
             }
             from(aar.map { zipTree(it) }) {

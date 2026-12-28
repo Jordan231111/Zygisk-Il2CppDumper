@@ -1,4 +1,5 @@
 #include "core/binary.h"
+#include "core/elf.h"
 #include "core/maps.h"
 #include "core/output.h"
 #include "core/runtime_layout.h"
@@ -55,6 +56,22 @@ int main(int argc, char** argv) {
     CHECK(!maps.readable(0x7000, 1));
     CHECK(maps.executable(0x4000));
     CHECK(!maps.executable(0x1000));
+    elf::Image guest;
+    guest.machine = 183;
+    guest.segments = {{elf::kLoad, elf::kRead | elf::kExecute, 0, 0x1000, 0x1800, 0x1800},
+                      {elf::kLoad, elf::kRead, 0, 0x8000, 0x4000, 0x4000},
+                      {elf::kLoad, elf::kExecute, 0, 0x6000, 0x1000, 0x1000}};
+    CHECK(!executable_address(maps, guest, 0x1100, false));
+    CHECK(executable_address(maps, guest, 0x1100, true));
+    CHECK(executable_address(maps, guest, 0x2100, false));
+    CHECK(
+        !executable_address(maps, guest, 0x3000, true)); // Executable host page outside guest code.
+    CHECK(!executable_address(maps, guest, 0x8100, true));    // Readable data is never code.
+    CHECK(!executable_address(maps, guest, 0x6100, true));    // Unreadable guest code.
+    CHECK(!executable_address(maps, guest, 0x27fc, true, 8)); // Crosses the ELF segment end.
+    CHECK(!executable_address(maps, guest, 0x1100, true, 0));
+    guest.machine = 40;
+    CHECK(executable_address(maps, guest, 0x1101, true)); // ARM Thumb bit.
     CHECK(maps.find(0xc000) == nullptr);
     for (auto text :
          {"", "bogus", "2000-1000 r-xp 0 00:00 0", "0-0 r-xp 0 00:00 0", "1-2 rwxp ? 00:00 0",

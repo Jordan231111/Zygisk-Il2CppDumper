@@ -30,7 +30,7 @@ uint16_t native_machine() {
 #endif
 }
 void* inspect(uintptr_t address, const std::string& name, const Maps& maps, const Memory& memory,
-              const char* strategy) {
+              const char* strategy, bool translated) {
     const auto read = [&](uintptr_t at, void* destination, size_t size) {
         return maps.readable(at, size) && memory.read(at, destination, size);
     };
@@ -44,7 +44,7 @@ void* inspect(uintptr_t address, const std::string& name, const Maps& maps, cons
     for (const char* anchor :
          {"il2cpp_get_corlib", "il2cpp_domain_get", "il2cpp_class_get_methods"}) {
         const auto found = symbols.find(anchor);
-        if (found == symbols.end() || !maps.executable(found->second))
+        if (found == symbols.end() || !executable_address(maps, *image, found->second, translated))
             return nullptr;
     }
     dl_phdr_info info{};
@@ -59,7 +59,7 @@ void* inspect(uintptr_t address, const std::string& name, const Maps& maps, cons
     return handle;
 }
 } // namespace
-void* discover_il2cpp(bool include_fallbacks, bool use_loader) {
+void* discover_il2cpp(bool include_fallbacks, bool use_loader, bool translated) {
     if (use_loader) {
         if (auto* handle = xdl_open("libil2cpp.so", XDL_DEFAULT))
             return handle;
@@ -74,15 +74,15 @@ void* discover_il2cpp(bool include_fallbacks, bool use_loader) {
     std::unordered_set<uintptr_t> inspected;
     for (const auto& candidate : candidates) {
         inspected.insert(candidate.base);
-        if (auto* handle =
-                inspect(candidate.base, candidate.name, maps, memory, "renamed-loader-module"))
+        if (auto* handle = inspect(candidate.base, candidate.name, maps, memory,
+                                   "renamed-loader-module", translated))
             return handle;
     }
     for (const auto& mapping : maps.entries()) {
         if (!mapping.readable || !inspected.insert(mapping.begin).second)
             continue;
         const auto name = mapping.path.empty() ? "[mapped-il2cpp]" : mapping.path;
-        if (auto* handle = inspect(mapping.begin, name, maps, memory, "mapped-ELF"))
+        if (auto* handle = inspect(mapping.begin, name, maps, memory, "mapped-ELF", translated))
             return handle;
     }
     return nullptr;

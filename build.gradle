@@ -1,5 +1,13 @@
+// AGP 9.5 loads KGP even in native projects. Its default calls deprecated
+// Gradle 9.9 APIs. Keep --warning-mode=fail without enabling Kotlin in :module.
+buildscript {
+    dependencies {
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0'
+    }
+}
+
 plugins {
-    id 'com.android.library' version '9.4.0' apply false
+    id 'com.android.library' version '9.5.3' apply false
 }
 
 tasks.register('clean', Delete) {

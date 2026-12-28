@@ -8,11 +8,6 @@ on:
         description: App package name (example com.example.game)
         required: true
         type: string
-      unmount_modules:
-        description: Unmount module files in target apps (may affect other modules)
-        required: false
-        default: false
-        type: boolean
       full_validation:
         description: Run maintainer tests, Debug/lint and emulator checks (slower)
         required: false
@@ -26,19 +21,21 @@ concurrency:
 jobs:
   host-tests:
     if: github.event_name != 'workflow_dispatch' || inputs.full_validation
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: '3.15'
           cache: pip
           cache-dependency-path: requirements-dev.txt
       - run: python -m pip install -r requirements-dev.txt
       - run: python scripts/check_format.py
+      - name: Check packaging and installer behavior
+        run: python -W error -O -m unittest discover -s tests -p 'test_*.py' -v
       - run: cmake -S . -B build/host -G Ninja -DDUMPER_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build/host && ctest --test-dir build/host --output-on-failure --output-junit results.xml
       - name: Exercise 32-bit pointer and file-offset handling
@@ -53,34 +50,35 @@ jobs:
     needs: host-tests
     # Package-only builds deliberately skip host tests; failed validation still blocks publishing.
     if: ${{ !cancelled() && (needs.host-tests.result == 'success' || needs.host-tests.result == 'skipped') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
       TARGET_PACKAGE: ${{ inputs.package_name || 'com.game.packagename' }}
-      UNMOUNT_MODULES: ${{ inputs.unmount_modules && 'true' || 'false' }}
+      NDK_VERSION: '30.0.16248370'
+      SDK_PLATFORM: android-37.2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: '3.15'
           cache: pip
           cache-dependency-path: requirements-dev.txt
-      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
       - run: python -m pip install -r requirements-dev.txt
-      - name: Bootstrap pinned Android command-line tools
+      - name: Bootstrap Android command-line tools 24.0
         run: |
           sdk="$RUNNER_TEMP/android-sdk"
           mkdir -p "$sdk/cmdline-tools"
-          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
-          echo "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8  $RUNNER_TEMP/android-tools.zip" | sha256sum -c -
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $RUNNER_TEMP/android-tools.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$sdk/cmdline-tools"
           mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
@@ -89,52 +87,54 @@ jobs:
           echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$sdk/platform-tools" >> "$GITHUB_PATH"
           echo "$sdk/emulator" >> "$GITHUB_PATH"
-          export ANDROID_HOME="$sdk"
-          printf 'y\n%.0s' {1..100} | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses
+          echo "ANDROID_NDK=$sdk/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "$sdk/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
       - name: Install Android build dependencies
         run: |
-          android update
-          for package in platforms/android-37.0 build-tools/37.0.0 ndk/30.0.16248370; do
+          for package in "platforms/$SDK_PLATFORM" build-tools/37.0.0 "ndk/$NDK_VERSION"; do
             android sdk install "$package"
           done
       - name: Build Release module
         if: github.event_name == 'workflow_dispatch' && !inputs.full_validation
-        run: ./gradlew ":module:assembleRelease" "-PtargetPackage=$TARGET_PACKAGE" "-PunmountModules=$UNMOUNT_MODULES" --warning-mode=fail --console=plain
+        run: ./gradlew :module:assembleRelease "-PtargetPackage=$TARGET_PACKAGE" --warning-mode=fail --console=plain
       - name: Build Debug, Release and Android lint
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
-        run: ./gradlew ":module:assembleDebug" ":module:assembleRelease" ":module:lint" "-PtargetPackage=$TARGET_PACKAGE" "-PunmountModules=$UNMOUNT_MODULES" --warning-mode=fail --console=plain
+        run: ./gradlew :module:assembleDebug :module:assembleRelease :module:lint "-PtargetPackage=$TARGET_PACKAGE" --warning-mode=fail --console=plain
       - name: Verify installable module
-        run: python scripts/verify_module.py out/zygisk.zip --expect-unmount "$UNMOUNT_MODULES" --readelf "$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+        run: python scripts/verify_module.py out/zygisk.zip --expect-package "$TARGET_PACKAGE"
       - name: Verify Debug module
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
-        run: python scripts/verify_module.py out/*-debug.zip --expect-unmount "$UNMOUNT_MODULES" --readelf "$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+        run: python scripts/verify_module.py out/*-debug.zip --expect-package "$TARGET_PACKAGE"
       - name: Build synthetic Android runtime tests
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: |
           cmake -S . -B build/android -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/30.0.16248370/build/cmake/android.toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-23 -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build/android
       - name: Native static analysis
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: |
-          "$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/clang-tidy"             -p build/android module/src/main/cpp/core/*.cpp             --checks='-*,clang-analyzer-*,bugprone-use-after-move,bugprone-sizeof-expression'             --warnings-as-errors='*' --quiet
+          clang-tidy -p build/android module/src/main/cpp/core/*.cpp \
+            module/src/main/cpp/{discovery,il2cpp_api,il2cpp_dump}.cpp \
+            --checks='-*,clang-analyzer-*,bugprone-use-after-move,bugprone-sizeof-expression' \
+            --warnings-as-errors='*' --quiet
       - name: Start Android 17 x86_64 emulator
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: |
           android sdk install platform-tools
           android sdk install emulator
-          android sdk install 'system-images/android-37.0/google_apis/x86_64'
-          sudo chmod a+rw /dev/kvm
-          echo no | avdmanager create avd -n il2cpp-ci -k 'system-images;android-37.0;google_apis;x86_64' --device pixel_5
+          android sdk install "system-images/$SDK_PLATFORM/google_apis/x86_64"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          echo no | avdmanager create avd -n il2cpp-ci -k "system-images;$SDK_PLATFORM;google_apis;x86_64" --device pixel_5
           "$ANDROID_HOME/emulator/emulator" -avd il2cpp-ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -port 5554 > build/emulator.log 2>&1 &
           python scripts/wait_device.py --serial emulator-5554
       - name: Exercise native runtime and failure paths
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: python scripts/test_device.py --serial emulator-5554 --build-dir build/android
       - name: Upload directly installable Magisk module
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: out/zygisk.zip
           archive: false

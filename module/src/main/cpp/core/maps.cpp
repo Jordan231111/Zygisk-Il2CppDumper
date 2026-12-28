@@ -1,4 +1,5 @@
 #include "maps.h"
+#include "elf.h"
 
 #include <algorithm>
 #include <array>
@@ -135,6 +136,17 @@ bool Maps::executable(uintptr_t address) const {
 #endif
     const auto* entry = find(address);
     return entry && entry->executable;
+}
+
+bool executable_address(const Maps& maps, const elf::Image& image, uintptr_t address,
+                        bool translated, size_t size) {
+    address = untag_address(address);
+    if (image.machine == 40)
+        address &= ~uintptr_t{1};
+    if (size == 0 || !image.contains(address, size, elf::kExecute))
+        return false;
+    const auto* mapping = maps.find(address, size);
+    return mapping && (mapping->executable || (translated && mapping->readable));
 }
 
 Memory::Memory(Backend backend) : backend_(backend) {}
