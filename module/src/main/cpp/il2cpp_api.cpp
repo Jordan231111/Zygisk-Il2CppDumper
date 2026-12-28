@@ -141,15 +141,7 @@ bool Il2CppApi::load(void* handle, std::string& error, bool translated) {
     if (info.dli_fname)
         native_handle_ = dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD);
     std::unordered_map<std::string, uintptr_t> dynamic;
-    std::string parse_error;
-    elf::dynamic_symbols(
-        module_image,
-        [&](uintptr_t address, void* target, size_t size) {
-            return maps.readable(address, size) && memory.read(address, target, size);
-        },
-        dynamic, parse_error);
-    if (!parse_error.empty())
-        LOGW("strategy=bounded-ELF reason=%s", parse_error.c_str());
+    bool dynamic_scanned = false;
     size_t native_count = 0, dynamic_count = 0, file_count = 0;
     auto resolve = [&](const char* name) -> void* {
         if (native_handle_) {
@@ -158,6 +150,20 @@ bool Il2CppApi::load(void* handle, std::string& error, bool translated) {
                 ++native_count;
                 return symbol;
             }
+        }
+        // Most runtimes expose every API through the linker. Avoid copying and
+        // indexing their entire ELF symbol/string tables unless lookup needs it.
+        if (!dynamic_scanned) {
+            dynamic_scanned = true;
+            std::string parse_error;
+            elf::dynamic_symbols(
+                module_image,
+                [&](uintptr_t address, void* target, size_t size) {
+                    return maps.readable(address, size) && memory.read(address, target, size);
+                },
+                dynamic, parse_error);
+            if (!parse_error.empty())
+                LOGW("strategy=bounded-ELF reason=%s", parse_error.c_str());
         }
         const auto it = dynamic.find(name);
         if (it != dynamic.end() && executable(it->second, maps)) {
@@ -197,8 +203,10 @@ bool Il2CppApi::load(void* handle, std::string& error, bool translated) {
     }
 #include "il2cpp-api-functions.h"
 #undef API
-    LOGI("stage=resolve dlsym=%zu bounded_ELF=%zu file_symbols=%zu missing_required=%s",
-         native_count, dynamic_count, file_count, error.empty() ? "none" : error.c_str());
+    LOGI("stage=resolve dlsym=%zu bounded_ELF=%zu bounded_ELF_scanned=%d file_symbols=%zu "
+         "missing_required=%s",
+         native_count, dynamic_count, dynamic_scanned, file_count,
+         error.empty() ? "none" : error.c_str());
     if (!error.empty())
         return false;
     if (!can_enumerate()) {
