@@ -32,7 +32,7 @@ commands = [
     ['./runtime_tests', './libil2cpp.so', '9'],  # Header-only output must preserve the old file.
     ['./runtime_tests', './libgot_runtime.so', '0'],
     ['./runtime_tests', './libgot_runtime.so', '4'],
-    *(['./runtime_tests', './libil2cpp.so', str(mode)] for mode in range(10, 22)),
+    *(['./runtime_tests', './libil2cpp.so', str(mode)] for mode in range(10, 23)),
 ]
 subprocess.run(adb + ['shell', 'getprop ro.build.version.sdk; getprop ro.product.cpu.abilist; getconf PAGE_SIZE'],
                check=True, timeout=15)

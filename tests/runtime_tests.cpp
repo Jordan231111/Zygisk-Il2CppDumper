@@ -22,7 +22,7 @@ int main(int argc, char** argv) {
     if (!configure || !attached || !method_address)
         return 2;
     const int mode = std::stoi(argv[2]);
-    if (mode < 0 || mode > 21 || mode == 1)
+    if (mode < 0 || mode > 22 || mode == 1)
         return 2;
     configure(mode);
     void* handle = dumper::discover_il2cpp(true, argc < 4);
@@ -98,7 +98,7 @@ int main(int argc, char** argv) {
                  t.incomplete_generics > 0;
         if (!valid)
             std::cerr << text.substr(0, 4096);
-    } else if (mode == 0 || mode == 6 || mode == 8 || mode == 14) {
+    } else if (mode == 0 || mode == 6 || mode == 8 || mode == 14 || mode == 22) {
         valid &= result && text.find("out System.Int32 result") != std::string::npos &&
                  text.find("= -1;") != std::string::npos &&
                  text.find("System.String Name { get; set; }") != std::string::npos &&

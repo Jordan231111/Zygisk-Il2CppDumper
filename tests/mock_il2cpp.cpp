@@ -353,7 +353,7 @@ EXPORTED void il2cpp_field_static_get_value(FieldInfo* field, void* destination)
 }
 EXPORTED Il2CppClass* il2cpp_class_from_name(const Il2CppImage*, const char* space,
                                              const char* name) {
-    if (std::strcmp(space, "System") == 0)
+    if (mode != 22 && std::strcmp(space, "System") == 0)
         for (auto* primitive : {&int_class, &intptr_class, &string_class, &long_class, &bool_class})
             if (std::strcmp(primitive->name, name) == 0)
                 return primitive;

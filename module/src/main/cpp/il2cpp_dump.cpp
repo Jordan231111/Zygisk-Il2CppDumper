@@ -511,8 +511,7 @@ class Writer {
             out << " /* value " << reason << " */";
             ++totals.unavailable_values;
         };
-        if (!type || !api_.field_static_get_value || !(flags & FIELD_ATTRIBUTE_STATIC) ||
-            !api_.class_from_name)
+        if (!type || !api_.field_static_get_value || !(flags & FIELD_ATTRIBUTE_STATIC))
             return unavailable("unavailable");
         auto* declared = api_.class_from_type(type);
         if (!declared)
@@ -530,10 +529,17 @@ class Writer {
         const auto end = enumeration ? types.begin() + 8 : types.end();
         if (std::find(types.begin(), end, label) == end)
             return unavailable("unsupported");
-        // A matching display name alone cannot prove the storage width.
-        auto* primitive = api_.class_from_name(api_.get_corlib(), "System", label.data() + 7);
-        if (!primitive || primitive != api_.class_from_type(type))
-            return unavailable("unavailable");
+        // The enum API supplies the integral storage type directly. Ordinary
+        // literals also need identity evidence. A user type can share a name
+        // with a primitive but have a larger storage width.
+        if (!enumeration) {
+            auto* primitive =
+                api_.class_from_name
+                    ? api_.class_from_name(api_.get_corlib(), "System", label.data() + 7)
+                    : nullptr;
+            if (!primitive || primitive != declared)
+                return unavailable("unavailable");
+        }
         if (label == "System.String") {
             Il2CppString* value = nullptr;
             api_.field_static_get_value(field, &value);
