@@ -108,10 +108,9 @@ Unity or runtime-layout compatibility.
 
 Ordinary process names retain the established percent encoding. If a name
 would exceed 232 bytes, a reserved `dump-~` prefix and two deterministic
-64-bit checksums leave room for the temporary suffix. The report records the
-escaped process name in a comment. Check that comment before attributing a
-compact filename. These checksums reduce accidental collisions and offer no
-cryptographic uniqueness guarantee.
+64-bit checksums leave room for the temporary suffix. Two different process
+names can still produce the same filename. Check the escaped process name
+in the report comment to identify the writer.
 
 A successful rename replaces the old file atomically. With concurrent writers
 the last successful rename wins, regardless of start time. No directory sync

@@ -9,8 +9,8 @@
 namespace dumper {
 namespace {
 // Leave room for the dot, 10-digit PID, separators, attempt and .tmp.
-// A literal '~' is always escaped on the ordinary path. Two independent
-// non-cryptographic checksums distinguish long names with identical prefixes.
+// Ordinary names escape '~'. Two checksums of the entire suffix reduce
+// the chance that different long names will share a filename.
 constexpr size_t kFilenameLimit = 232;
 std::string compact_name(std::string_view suffix) {
     uint64_t forward = 14695981039346656037ULL, reverse = 5381;

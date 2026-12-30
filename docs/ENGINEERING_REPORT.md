@@ -172,7 +172,7 @@ CI uses current official SHA-pinned actions, stable Ubuntu 24.04, JDK 25 and a c
 - File-only `.symtab` recovery does not currently extract embedded APK members or decompress `.gnu_debugdata`; normal in-memory exported-symbol discovery works for APK-loaded libraries.
 - ARM64 readiness profiles are tested against the supplied Unity versions. Other ABIs currently use a corlib/settling heuristic; they need further live Unity validation beyond builds/synthetic tests.
 - NativeBridge translation was audited and compile-checked, not exercised on this ARM64 host. Vendor namespace/trampoline behavior can differ.
-- No complete raw metadata parser, code-registration scanner, arbitrary decryption or broad executable-signature guessing was added. The runtime remains the source of type/registration information.
+- No complete raw metadata parser, code-registration scanner or broad executable-signature guessing was added. The runtime remains the source of type/registration information.
 - Generic arguments, complete nested-type qualification, custom attributes/events and arbitrary static values are not reconstructed into a compilable C# project. Enum integral values are handled with validated signedness/width.
 - Runtime library unload, incompatible API implementations, or concurrent runtime teardown cannot be made universally safe by checking pointers in the dumper. No process-wide fault suppression is installed.
 - Tested Android 17 Zygisk coverage requires a functioning provider and its normal policy setup; a broken provider that cannot deliver any module fd fails before this module can act.
