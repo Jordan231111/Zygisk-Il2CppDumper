@@ -23,7 +23,7 @@ int exercise_runtime(int argc, char** argv, bool translated) {
     if (!configure || !attached || !method_address)
         return 2;
     const int mode = std::stoi(argv[2]);
-    if (mode < 0 || mode > 28 || mode == 1)
+    if (mode < 0 || mode > 34 || mode == 1)
         return 2;
     configure(mode);
     void* handle = dumper::discover_il2cpp(true, argc < 4, translated);
@@ -63,7 +63,9 @@ int exercise_runtime(int argc, char** argv, bool translated) {
                  text.find("class <unknown>.Player") != std::string::npos;
     } else if (mode == 19) {
         valid &= result && outcome.state == State::Warnings && t.unavailable_values == 1 &&
-                 text.find("Negative /* value unavailable */;") != std::string::npos;
+                 text.find("Negative /* value unavailable */;") != std::string::npos &&
+                 text.find("enum State /* underlying type unavailable */") != std::string::npos &&
+                 t.missing_types > 0;
     } else if (mode == 10) {
         constexpr std::string_view golden = R"CS(public class Container`1.Player
 {
@@ -112,6 +114,8 @@ int exercise_runtime(int argc, char** argv, bool translated) {
                  t.missing_va == size_t(mode == 6 ? 3 : 0) && t.missing_rva == t.missing_va &&
                  !t.partial_addresses &&
                  outcome.state == (mode == 6 ? State::Warnings : State::Complete);
+        valid &= text.find(mode == 24 ? "enum State : System.UInt64"
+                                      : "enum State : System.Int32") != std::string::npos;
         if (mode == 6)
             valid &= outcome.reason == "static-filter-field-absent";
         if (mode == 23)
@@ -197,8 +201,14 @@ int exercise_runtime(int argc, char** argv, bool translated) {
         case 26:
         case 27:
         case 28:
+        case 29:
+        case 30:
+        case 31:
+        case 32:
+        case 33:
+        case 34:
             stage = "dump";
-            reason = "unreadable type or class handle";
+            reason = "unreadable runtime handle";
             break;
         default:
             valid = false;

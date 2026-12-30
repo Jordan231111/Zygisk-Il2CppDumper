@@ -241,9 +241,15 @@ EXPORTED int32_t il2cpp_string_length(Il2CppString* value) { return value->lengt
 EXPORTED const char16_t* il2cpp_string_chars(Il2CppString* value) { return value->units; }
 EXPORTED bool il2cpp_class_is_valuetype(const Il2CppClass* klass) { return klass->kind == 2; }
 EXPORTED bool il2cpp_class_is_enum(const Il2CppClass* klass) { return klass->kind == 2; }
-EXPORTED Il2CppClass* il2cpp_class_get_parent(Il2CppClass*) { return nullptr; }
-EXPORTED Il2CppClass* il2cpp_class_get_interfaces(Il2CppClass*, void**) { return nullptr; }
+EXPORTED Il2CppClass* il2cpp_class_get_parent(Il2CppClass*) {
+    return mode == 34 ? reinterpret_cast<Il2CppClass*>(1) : nullptr;
+}
+EXPORTED Il2CppClass* il2cpp_class_get_interfaces(Il2CppClass*, void**) {
+    return mode == 33 ? reinterpret_cast<Il2CppClass*>(1) : nullptr;
+}
 EXPORTED FieldInfo* il2cpp_class_get_fields(Il2CppClass* klass, void** iterator) {
+    if (mode == 30)
+        return reinterpret_cast<FieldInfo*>(1);
     if (klass->kind == 1 && mode == 10)
         return iterate(std::array{&answer, &zero, &biggest, &nothing, &empty, &text, &unknown,
                                   &newline, &question, &literal, &unicode, &bad, &missing,
@@ -263,6 +269,8 @@ EXPORTED FieldInfo* il2cpp_class_get_fields(Il2CppClass* klass, void** iterator)
     return nullptr;
 }
 EXPORTED const PropertyInfo* il2cpp_class_get_properties(Il2CppClass* klass, void** iterator) {
+    if (mode == 31)
+        return reinterpret_cast<const PropertyInfo*>(1);
     if (klass->kind == 1 && mode == 10)
         return iterate(std::array{&name_property, &indexed, &text_index, &only_set, &only_get,
                                   &explicit_name, &incomplete, &mismatch},
@@ -272,6 +280,8 @@ EXPORTED const PropertyInfo* il2cpp_class_get_properties(Il2CppClass* klass, voi
     return klass->kind == 1 ? iterate(std::array{&name_property}, iterator) : nullptr;
 }
 EXPORTED const MethodInfo* il2cpp_class_get_methods(Il2CppClass* klass, void** iterator) {
+    if (mode == 32)
+        return reinterpret_cast<const MethodInfo*>(1);
     if (klass->kind == 1)
         return iterate(std::array{&get_name, &set_name, &try_parse}, iterator);
     if (klass->kind == 5)
@@ -327,6 +337,8 @@ ENUMERATION_API size_t il2cpp_image_get_class_count(const Il2CppImage* img) {
     return mode == 2 ? 1000001 : 2;
 }
 ENUMERATION_API const Il2CppClass* il2cpp_image_get_class(const Il2CppImage*, size_t index) {
+    if (mode == 29)
+        return reinterpret_cast<const Il2CppClass*>(1);
     if (mode == 13)
         return nullptr;
     return index == 0 ? &player_class : &state_class;

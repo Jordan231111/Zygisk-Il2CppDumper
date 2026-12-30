@@ -83,11 +83,12 @@ class Writer {
         // Runtime types remain opaque. Only check that the handle points into
         // readable storage before giving it back to an API that dereferences it.
         // Refresh once for newly committed runtime allocations.
-        if (!maps_.readable(address, 1))
-            maps_ = Maps::read_self();
         if (maps_.readable(address, 1))
             return true;
-        error = "unreadable type or class handle";
+        maps_ = Maps::read_self();
+        if (maps_.readable(address, 1))
+            return true;
+        error = "unreadable runtime handle";
         return false;
     }
 
@@ -324,6 +325,8 @@ class Writer {
             error = "null class returned by image enumeration";
             return false;
         }
+        if (!readable_handle(klass))
+            return false;
         if (Clock::now() >= deadline_) {
             error = "dump deadline exceeded";
             return false;
@@ -370,9 +373,21 @@ class Writer {
                 : value_type                       ? "struct "
                                                    : "class ");
         out << label;
+        if (is_enum) {
+            const auto* underlying =
+                api_.class_enum_basetype ? api_.class_enum_basetype(klass) : nullptr;
+            if (underlying)
+                out << " : " << type_name(underlying);
+            else {
+                out << " /* underlying type unavailable */";
+                ++totals.missing_types;
+            }
+        }
         bool parent_written = false;
         auto* parent = api_.class_get_parent(klass);
         if (!value_type && !is_enum && parent) {
+            if (!readable_handle(parent))
+                return false;
             const auto parent_name = type_name(api_.class_get_type(parent));
             if (parent_name != "System.Object" && parent_name != "Object") {
                 out << " : " << parent_name;
@@ -382,7 +397,7 @@ class Writer {
         void* iterator = nullptr;
         size_t count = 0;
         while (auto* interface = api_.class_get_interfaces(klass, &iterator)) {
-            if (!check_output(out))
+            if (!readable_handle(interface) || !check_output(out))
                 return false;
             if (++count > kMaxMembersPerClass) {
                 error = "interface iterator limit exceeded";
@@ -597,7 +612,7 @@ class Writer {
         void* iterator = nullptr;
         size_t count = 0;
         while (auto* field = api_.class_get_fields(klass, &iterator)) {
-            if (!check_output(out))
+            if (!readable_handle(field) || !check_output(out))
                 return false;
             if (++count > kMaxMembersPerClass) {
                 error = "field iterator limit exceeded";
@@ -667,7 +682,7 @@ class Writer {
         void* iterator = nullptr;
         size_t count = 0;
         while (const auto* property = api_.class_get_properties(klass, &iterator)) {
-            if (!check_output(out))
+            if (!readable_handle(property) || !check_output(out))
                 return false;
             if (++count > kMaxMembersPerClass) {
                 error = "property iterator limit exceeded";
@@ -745,6 +760,8 @@ class Writer {
         void* iterator = nullptr;
         std::vector<const MethodInfo*> methods;
         while (const auto* method = api_.class_get_methods(klass, &iterator)) {
+            if (!readable_handle(method))
+                return false;
             if (methods.size() >= kMaxMembersPerClass || Clock::now() >= deadline_) {
                 error = methods.size() >= kMaxMembersPerClass ? "method iterator limit exceeded"
                                                               : "dump deadline exceeded";
