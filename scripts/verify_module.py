@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Validate an installable module, including when Python optimization is enabled."""
 import argparse
+import hashlib
+import json
 import os
 import pathlib
 import re
@@ -154,20 +156,65 @@ def verify(archive_path, readelf, expect_package=None):
             require(ENTRY_POINTS <= functions, f'{abi}: missing or invalid entry point')
             require(exported <= ENTRY_POINTS, f'{abi}: leaked exports {exported - ENTRY_POINTS}')
 
+    return properties, package
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def identity(version, variant):
+    require(re.fullmatch(r'v[0-9]+(?:\.[0-9]+){2}', version), 'Unexpected module version')
+    require(variant in ('release', 'debug'), 'Invalid variant')
+    return f'zygisk-il2cppdumper-{version}-{variant}.zip'
+
+
+def verify_manifest(archive, manifest, properties, package, variant, revision=None):
+    require(manifest.stat().st_size <= 16384, 'Oversized provenance file')
+    info = json.loads(manifest.read_bytes())
+    require(isinstance(info, dict) and info.get('schema') == 1, 'Unknown provenance schema')
+    require(info.get('variant') == variant, 'Wrong variant in manifest')
+    name = identity(properties['version'], variant)
+    require(info.get('archive') == name and info.get('package') == package and
+            all(info.get(key) == properties[key] for key in ('version', 'versionCode')),
+            'Manifest and module identity differ')
+    build = info.get('build')
+    require(isinstance(build, dict) and all(isinstance(build.get(k), str) and build[k]
+            for k in ('cmake', 'gradle', 'ndk')), 'Missing build parameters')
+    if revision is not None:
+        require(re.fullmatch('[0-9a-f]{40,64}', revision) and info.get('revision') == revision
+                and info.get('dirty') is False, 'Wrong revision or dirty build')
+    require(archive.stat().st_size == info.get('bytes') and digest(archive) == info.get('sha256'),
+            'Stale archive or digest mismatch')
+    for filename in ([name, 'zygisk.zip'] if variant == 'release' else [name]):
+        other = manifest.parent / filename
+        require(not other.is_symlink() and other.is_file() and digest(other) == info['sha256'],
+                f'Missing or stale published archive: {filename}')
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=pathlib.Path)
     parser.add_argument('--readelf', help='NDK llvm-readelf executable (auto-detected from ANDROID_NDK/PATH)')
     parser.add_argument('--expect-package', help='Verify both the description and compiled default target')
+    parser.add_argument('--manifest', type=pathlib.Path, help='Check local build provenance and siblings')
+    parser.add_argument('--variant', choices=['debug', 'release'], default='release')
+    parser.add_argument('--expect-revision', help='Require a clean build at the specified full commit')
     args = parser.parse_args()
+    if args.expect_revision and not args.manifest:
+        parser.error('--expect-revision requires --manifest')
     if args.expect_package is not None and not re.fullmatch(PACKAGE, args.expect_package):
         parser.error('--expect-package must be an Android package name')
     try:
-        verify(args.archive, find_readelf(args.readelf), args.expect_package)
+        properties, package = verify(args.archive, find_readelf(args.readelf), args.expect_package)
+        if args.manifest:
+            verify_manifest(args.archive, args.manifest, properties, package, args.variant,
+                            args.expect_revision)
     except (ValueError, OSError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         parser.exit(1, f'{args.archive}: {error}\n')
-    print(f'{args.archive}: four ABIs, target, exports, static runtime and 16 KB alignment OK')
+    print(f'{args.archive}: four ABIs, target, exports and static runtime OK. '
+          '16 KiB PT_LOAD alignment verified for arm64-v8a and x86_64 only')
 
 
 if __name__ == '__main__':

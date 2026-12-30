@@ -10,6 +10,10 @@ def targetPackage = providers.gradleProperty('targetPackage').orElse('com.game.p
 if (!(targetPackage ==~ /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+/)) {
     throw new GradleException('targetPackage must be an Android package name')
 }
+def pinnedNdk = providers.gradleProperty('ndkVersion').orElse('30.0.16248370').get()
+def pinnedCmake = providers.gradleProperty('cmakeVersion').orElse('4.5.2').get()
+def pythonCommand = providers.gradleProperty('pythonExecutable').orElse(
+        System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3').get()
 def moduleProperties = [
         id: magiskModuleId, name: moduleName, version: moduleVersion,
         versionCode: moduleVersionCode, author: moduleAuthor,
@@ -25,7 +29,7 @@ android {
         }
     }
     buildToolsVersion = '37.0.0'
-    ndkVersion = providers.gradleProperty('ndkVersion').orElse('30.0.16248370').get()
+    ndkVersion = pinnedNdk
     defaultConfig {
         minSdk = 23
         externalNativeBuild {
@@ -42,7 +46,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file('src/main/cpp/CMakeLists.txt')
-            version = providers.gradleProperty('cmakeVersion').orElse('4.5.2').get()
+            version = pinnedCmake
         }
     }
     buildFeatures {
@@ -79,20 +83,24 @@ androidComponents {
             dependsOn(prepare)
             from(stage)
             archiveFileName = "${magiskModuleId.replace('_', '-')}-${moduleVersion}-${variant.name}.zip"
-            destinationDirectory = rootProject.layout.projectDirectory.dir('out')
+            destinationDirectory = rootProject.layout.buildDirectory.dir('distributions')
             preserveFileTimestamps = false
             reproducibleFileOrder = true
         }
-        if (variant.name == 'release') {
-            def installable = tasks.register('copyInstallableZip', Copy) {
-                from(archive.flatMap { it.archiveFile })
-                into(rootProject.layout.projectDirectory.dir('out'))
-                rename { 'zygisk.zip' }
-            }
-            archive.configure { finalizedBy(installable) }
+        // A finalizer can run on failure. Make verified publication a dependency
+        // of assembly and stage ZIPs separately from the installable files.
+        def publish = tasks.register("publishModule${suffix}", Exec) {
+            dependsOn(archive)
+            workingDir(rootProject.projectDir)
+            environment 'ANDROID_NDK', androidComponents.sdkComponents.ndkDirectory.get().asFile
+            commandLine pythonCommand, 'scripts/publish_module.py',
+                    archive.get().archiveFile.get().asFile, 'out',
+                    '--package', targetPackage, '--variant', variant.name,
+                    '--version', moduleProperties.version, '--code', moduleProperties.versionCode.toString(),
+                    '--ndk', pinnedNdk, '--cmake', pinnedCmake, '--gradle', gradle.gradleVersion
         }
         tasks.matching { it.name == "assemble${suffix}" }.configureEach {
-            finalizedBy(archive)
+            dependsOn(publish)
         }
     }
 }
