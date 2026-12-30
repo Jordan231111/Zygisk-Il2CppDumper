@@ -6,6 +6,8 @@ A Zygisk module for authorized runtime analysis of Unity IL2CPP applications. Ex
 
 **Requires a rooted Android device and a working Zygisk provider** such as Magisk or a compatible implementation on KernelSU or APatch. The contents of `dump.cs` depend on what the running app exposes. The module does not recover the original C# source code.
 
+Version 1.5.1 records build provenance and a final report status. See [how to verify a build and read the counters](docs/CORRECTNESS.md) for the updated declaration, escaping and cleanup rules.
+
 ## How to use
 
 1. **Fork this repository**, then open **Actions → Build and test → Run workflow** in your fork. Enable workflows if GitHub asks.
@@ -57,9 +59,9 @@ On Windows, use `.venv\Scripts\python.exe` and `gradlew.bat`, and quote the enti
 
 Add that line to the ignored `local.properties` file, preserving any existing `sdk.dir` line. Set `ANDROID_HOME` to your SDK and `JAVA_HOME` to your JDK. This selects the real `bin/cmake.exe` instead of a nonexistent `.venv/bin/cmake.exe`.
 
-Outputs are `out/zygisk-il2cppdumper-v1.5.0-release.zip` and, for `:module:assembleDebug`, the corresponding Debug ZIP. These are modules, not APKs. Release and Debug both isolate their C++ symbols and statically link the C++ runtime. Debug retains native debugging information before AGP's packaging strip step; unstripped binaries are under `module/build/intermediates/cxx/`.
+Outputs are `out/zygisk-il2cppdumper-v1.5.1-release.zip` and, for `:module:assembleDebug`, the corresponding Debug ZIP. These are modules, not APKs. Release and Debug both isolate their C++ symbols and statically link the C++ runtime. Debug retains native debugging information before AGP's packaging strip step; unstripped binaries are under `module/build/intermediates/cxx/`.
 
-Release builds also produce `out/zygisk.zip`, a byte-identical copy of the versioned Release module. Both supported build routes use the same Gradle packaging task:
+Release builds also produce `out/zygisk.zip`, a byte-identical copy of the versioned Release module. Local builds also write `out/zygisk-release.json`. Check it against the current commit before relying on an existing archive. Both build routes use the same packaging task.
 
 - **Local:** run the Release command above and install `out/zygisk.zip`.
 - **GitHub Actions:** use the steps at the top of this page. Manual runs build the Release ZIP by default. Leave **full_validation** unchecked for the normal download. Each successful run publishes only `zygisk.zip`; diagnostic details remain in the workflow logs.
@@ -132,9 +134,9 @@ python scripts/pull_dump.py --serial DEVICE \
   --source /data/user/0/PACKAGE/files/dump.cs --output dump.cs
 ```
 
-The collection helper requires a nonempty regular file. It preserves line endings, verifies SHA-256 and replaces an existing local file only after the checks pass.
+A cleanup warning can follow a verified transfer. Check stderr even on success. The collection helper requires a nonempty regular file. It preserves line endings, verifies SHA-256 and replaces an existing local file only after the checks pass.
 
-Create `/data/adb/modules/zygisk_il2cppdumper/verbose` to log per-image progress on the next launch. Remove it to return to normal logging. A `stage=complete` entry for the current process and output path confirms that the module published the file. Check the class and method counts, `unavailable_addresses`, and `invalid_names` to assess the result. A completed export can still have missing addresses or incomplete type information.
+Create `/data/adb/modules/zygisk_il2cppdumper/verbose` to log per-image progress on the next launch. Remove it to return to normal logging. A `stage=complete` entry for the current process and output path confirms that the module published the file. Read the final `// Report:` comment for status, record totals, missing VA and RVA counts, and name repairs. A completed export can still have missing addresses or incomplete type information.
 
 If there are no target logs, check the exact installed package/process name, enabled Zygisk, module status, denylist/configuration, and whether the app actually launched. Headless AVDs can reject Monkey's physical-key defaults; use `am start -n PACKAGE/ACTIVITY` after resolving the launcher with `cmd package resolve-activity --brief PACKAGE`.
 
@@ -163,7 +165,7 @@ cmake -S . -B build/host -G Ninja -DDUMPER_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Debu
 cmake --build build/host
 ctest --test-dir build/host --output-on-failure
 python scripts/check_format.py
-python -O -m unittest discover -s tests -p 'test_*.py' -v
+python -W error -O -m unittest discover -s tests -p 'test_*.py' -v
 ./gradlew :module:assembleDebug :module:assembleRelease :module:lint --warning-mode=fail
 python scripts/verify_module.py out/zygisk.zip --expect-package com.game.packagename \
   --readelf "$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"

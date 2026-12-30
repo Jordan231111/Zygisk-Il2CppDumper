@@ -6,6 +6,8 @@
 
 **需要已获取 Root 权限的 Android 设备和正常工作的 Zygisk 实现**，如 Magisk 或 KernelSU、APatch 上的兼容实现。`dump.cs` 的内容取决于应用在运行时提供的信息。模块无法还原原始 C# 源代码。
 
+1.5.1 版新增构建来源记录和报告状态。详见[构建验证与报告字段说明](docs/CORRECTNESS.md)。本地 Release 构建会生成 `out/zygisk-release.json`，使用旧压缩包前请核对版本、提交和摘要。
+
 ## 使用步骤
 
 1. **Fork 本仓库**，然后在你的 Fork 中打开 **Actions → Build and test → Run workflow**。如果 GitHub 提示，请先启用 workflows。
@@ -57,7 +59,7 @@ Windows 用户请使用 `.venv\Scripts\python.exe` 和 `gradlew.bat`，将整个
 
 这可避免 AGP 将 Windows pip 启动器误识别为不存在的 `.venv/bin/cmake.exe`。设置 `ANDROID_HOME` 和 `JAVA_HOME` 指向 SDK 与 JDK。
 
-输出为 `out/zygisk-il2cppdumper-v1.5.0-release.zip`，`:module:assembleDebug` 则对应 Debug 版 ZIP。这些都是 Magisk 模块，不是 APK。Release 和 Debug 都会隔离各自的 C++ 符号并静态链接 C++ 运行时。Debug 在 AGP 打包剥离步骤之前保留原生调试信息；未剥离的二进制文件位于 `module/build/intermediates/cxx/` 下。
+输出为 `out/zygisk-il2cppdumper-v1.5.1-release.zip`，`:module:assembleDebug` 则对应 Debug 版 ZIP。这些都是 Magisk 模块，不是 APK。Release 和 Debug 都会隔离各自的 C++ 符号并静态链接 C++ 运行时。Debug 在 AGP 打包剥离步骤之前保留原生调试信息；未剥离的二进制文件位于 `module/build/intermediates/cxx/` 下。
 
 Release 构建还会生成 `out/zygisk.zip`，它是带版本号的 Release 模块的字节一致副本。两种支持的构建方式使用同一个 Gradle 打包任务：
 
@@ -132,9 +134,9 @@ python scripts/pull_dump.py --serial DEVICE \
   --source /data/user/0/PACKAGE/files/dump.cs --output dump.cs
 ```
 
-收集辅助脚本要求源文件是非空的普通文件。脚本会保留原有换行符，校验 SHA-256，只有验证通过才会替换已有的本地文件。
+本地文件校验和替换成功后，远端清理失败会单独显示警告，退出码仍为零。收集辅助脚本要求源文件是非空的普通文件。脚本会保留原有换行符，校验 SHA-256，只有验证通过才会替换已有的本地文件。
 
-创建 `/data/adb/modules/zygisk_il2cppdumper/verbose` 可在下次启动时记录每个镜像的进度。删除它即可恢复普通日志。与当前进程和输出路径对应的 `stage=complete` 日志表示文件已写入目标位置。请结合类和方法的数量、`unavailable_addresses` 以及 `invalid_names` 判断导出结果。即使导出完成，仍可能缺少部分方法地址或类型信息。
+创建 `/data/adb/modules/zygisk_il2cppdumper/verbose` 可在下次启动时记录每个镜像的进度。删除它即可恢复普通日志。与当前进程和输出路径对应的 `stage=complete` 日志表示文件已写入目标位置。请查阅文件末尾的 `// Report:` 注释，分别检查记录总数、缺失的绝对和相对地址以及修复过的名称。即使导出完成，仍可能缺少部分方法地址或类型信息。
 
 如果完全没有目标日志，请检查实际安装的包名/进程名、Zygisk 是否启用、模块状态、denylist/配置，以及应用是否真正启动过。无头 AVD 可能拒绝 Monkey 默认的物理按键；请先用 `cmd package resolve-activity --brief PACKAGE` 查出启动 Activity，再用 `am start -n PACKAGE/ACTIVITY` 启动。
 
@@ -163,7 +165,7 @@ cmake -S . -B build/host -G Ninja -DDUMPER_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Debu
 cmake --build build/host
 ctest --test-dir build/host --output-on-failure
 python scripts/check_format.py
-python -O -m unittest discover -s tests -p 'test_*.py' -v
+python -W error -O -m unittest discover -s tests -p 'test_*.py' -v
 ./gradlew :module:assembleDebug :module:assembleRelease :module:lint --warning-mode=fail
 python scripts/verify_module.py out/zygisk.zip --expect-package com.game.packagename \
   --readelf "$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"

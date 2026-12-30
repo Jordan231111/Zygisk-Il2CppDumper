@@ -1,0 +1,127 @@
+# Checking v1.5.1 output
+
+## Build identity
+
+Build with Python 3.11 or later on the path alongside the pinned native tools. Use
+`-PpythonExecutable=/absolute/path/to/python` to choose another interpreter.
+Assembly now verifies the staged ZIP against the configured package and module
+version before copying it into `out/`. A Git checkout records the revision and
+working-tree state. A source archive without Git records both as null.
+
+Run this check from a clean checkout after a Release build. Replace the sample
+package with the one used for that build.
+
+```sh
+python -W error -O scripts/verify_module.py out/zygisk.zip \
+  --expect-package com.example.fixture --manifest out/zygisk-release.json \
+  --expect-revision "$(git rev-parse HEAD)"
+```
+
+The marker identifies the versioned ZIP, build variant, target package, Gradle,
+NDK and CMake versions, byte count and SHA-256. The verifier checks the current
+archive against that marker and requires the Release alias and sibling archive
+to match it. Use `--variant debug --manifest out/zygisk-debug.json` with the
+versioned Debug archive. The source revision check rejects dirty and unknown
+builds. A matching digest detects stale or changed files. It provides no
+publisher authentication. Git checkout and fetch leave previously built files
+alone.
+
+Each file is renamed separately and the marker is written last. Ordinary
+publication errors trigger rollback. After abrupt termination a mismatch
+requires a new build. Avoid concurrent builds in the same output directory.
+A failed lint or test run can coexist with a valid package. For validation
+use a successful full run on the same commit and package. CI logs the marker
+and retains the one installable ZIP. Standalone ZIP verification without a
+marker checks the package contents only.
+
+## Configuration and collection
+
+The configuration helper stages the entire selection. On a failed final rename
+or a catchable interruption it attempts to restore the original logging flag.
+Check stderr for `targets=unchanged verbose=unchanged`. If rollback itself
+fails, the message gives the committed logging state and the location of any
+preserved backup. Avoid concurrent changes. Readers can observe the two
+renames separately. A hard kill or a lost connection can leave the outcome
+unknown. Reapply the same settings and check the result before relaunch.
+
+The transfer helper reports `transfer=verified` and the SHA-256 on stdout after
+replacement. A cleanup-only failure prints `cleanup=failed` with the staging
+path on stderr and preserves exit status zero. A validation or transfer error
+before replacement returns a nonzero status and retains the previous file.
+A second cleanup error is also reported. Check cleanup warnings even on success.
+
+## Reading a report
+
+The default file remains descriptive UTF-8 C#-style text. Existing image, DLL,
+namespace, member-group and method-address lines remain available. Consumers
+should ignore unfamiliar comment lines. In particular, a new type comment
+contains the zero-based image index and the report-wide type ordinal.
+Within that type, use the member group and zero-based ordinal, including
+unresolved property records, to identify each record. These identifiers
+distinguish even duplicate declarations within the file. They depend on
+enumeration order. Comparisons across builds need separate semantic matching.
+
+Names preserve valid UTF-8, except control bytes, the Unicode line separators
+and the escape character. Read two backslashes as a literal backslash.
+Read `\xHH` as exactly one source byte, then continue with the next character.
+Decode escapes once, without interpreting the recovered bytes as new escapes.
+Literal names matching reserved placeholders have their first byte escaped.
+Older dumps could contain literal backslashes, lossy question marks and
+malformed bytes. Use the new rules only for the revised format. A legacy
+viewer may substitute a question mark at display time for each recovered
+ASCII control byte. This transformation loses information.
+
+The last `// Report:` comment records counts. Confirm the matching
+`stage=complete` log and path to establish that this invocation published the
+file. The status is `complete` or `complete-with-warnings` within this
+declaration contract. Failed or timed-out operations do not publish a footer
+over an older report. A previous successful file may still exist.
+
+| Field | Interpretation |
+|---|---|
+| classes, fields, properties, methods | Emitted records. Includes unknown and inconsistent property comments. |
+| missing_names, unreadable_names, repaired_names | Null names, failed reads and escaped input strings. Counts reflect formatter lookups. Cache hits do not repeat repairs. |
+| missing_types, incomplete_owners, incomplete_generics | Unresolved types, unavailable or cyclic ownership and names with generic arity whose complete arguments cannot be established. |
+| unavailable_values, incomplete_properties, missing_parameters | Unknown or unsupported literals/defaults, invalid accessor descriptions and missing parameter or byref information. |
+| missing_va, missing_rva, partial_addresses | Absent absolute addresses, absent relative addresses and absolute-only methods respectively. The second count equals the sum of the other two. |
+| empty_images | Enumerated images with no classes. An entirely empty result fails publication. |
+
+The legacy log fields `unavailable_addresses` and `invalid_names` correspond
+to missing VA and unreadable name counts. Name and type cache hit totals are
+diagnostic only. A missing optional API need not be a fatal failure.
+
+Property index parameters appear after the metadata name in brackets. The
+last setter parameter supplies its value type. Restricted accessor visibility
+is placed beside that accessor. Inconsistent signatures get a diagnostic
+instead of a merged declaration. Constants require literal and static flags.
+Ordinary primitives require corroborating core-library type identity. Enums
+use the declared integral base type. String values are bounded to 65,536
+UTF-16 code units. Null, empty and unknown values are distinct. Unsupported
+values are marked. The runtime value getter has no independent success code.
+
+Generic arity and available owner names are retained. Constraints, complete
+instantiations, events, arbitrary attributes and executable method bodies are
+outside this contract. An observed metadata version alone cannot establish
+Unity or runtime-layout compatibility.
+
+## Publication and test boundaries
+
+Ordinary process names retain the established percent encoding. If a name
+would exceed 232 bytes, a reserved `dump-~` prefix and two deterministic
+64-bit checksums leave room for the temporary suffix. The report records the
+escaped process name in a comment. Check that comment before attributing a
+compact filename. These checksums reduce accidental collisions and offer no
+cryptographic uniqueness guarantee.
+
+A successful rename replaces the old file atomically. With concurrent writers
+the last successful rename wins, regardless of start time. No directory sync
+guarantees persistence after power loss. A killed writer can leave a private
+temporary file. Other writers leave it alone.
+
+The host tests exercise the formatter, file boundaries, interrupted writes,
+maps, configuration and ELF parsing. Android fixtures additionally check
+real entry callbacks with stubbed JNI data, simulated worker scheduling,
+discovery timeout, JNI request acceptance and failure, and synthetic
+declaration output. The scheduling fixture never delivers a translated
+payload to an app. Compilation, callback tests, emulator execution and
+real provider or physical-device testing are separate levels of evidence.

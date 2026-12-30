@@ -24,13 +24,15 @@ On the tested MuMu image, the host mapped some translated ARM64 code as read-onl
 
 `core/output.*` writes incrementally to a private, exclusive temporary file in the destination directory. It checks write, flush and close errors and atomically renames a completed result. The writer declines publication if every image was empty. Secondary process suffixes preserve dots, underscores and hyphens and percent-encode other punctuation, including literal percent signs. The output directory cannot be a symlink. On normal failure only the writer's own temporary file is removed.
 
+`core/format.*` handles checked, reusable class text, name and literal escaping, modifiers, accessor visibility and totals. See the [v1.5.1 output contract](CORRECTNESS.md) for record identity, limits, publication semantics and omissions.
+
 ## Initialization and private layouts
 
 The old `il2cpp_is_vm_thread(nullptr)` loop was not a valid readiness contract. In one supplied target it dereferenced runtime state before that state existed. Simply waiting for corlib was also insufficient: modern Unity can expose corlib before domain/GC initialization finishes, and some releases lazily create their domain.
 
 The ARM64 adapter in `core/runtime_layout.*` recognizes a limited set of initialization patterns and waits for two consecutive samples that meet its readiness checks. An unfamiliar pattern or a runtime that has yet to initialize can cause a timeout. Other ABIs use corlib availability and a short delay. Neither approach rules out a change in runtime state after the check.
 
-Runtime structures are opaque. Type names go through `Class::FromType` and class-name APIs. This preserves the known-good access path for compact/runtime-derived types that caused direct type-name formatting to fail in the supplied v39 runtimes. Byref/parameter attributes use APIs, with managed reflection available for legacy byref inspection. Generic arguments and complete nested-type qualification are not reconstructed; the output remains descriptive dump text, not a compilable C# project.
+Runtime structures are opaque. Type names go through `Class::FromType` and class-name APIs. This preserves the known-good access path for compact/runtime-derived types that caused direct type-name formatting to fail in the supplied v39 runtimes. Byref/parameter attributes use APIs, with managed reflection available for legacy byref inspection. Available declaring types are qualified with a bounded owner walk. Full generic arguments remain unavailable and omissions are counted. The output remains descriptive dump text, not a compilable C# project.
 
 Method addresses are the remaining private-layout dependency. The adapter obtains two known corlib delegates through APIs, checks pointer-field types, and finds the common method-pointer offset within a bounded prefix. It checks the resulting pointers against executable mappings and only computes RVAs within the selected ELF's load segments. If calibration is unavailable, signatures can still be dumped while addresses are explicitly marked unavailable. No Unity version offsets or application addresses are compiled into the project.
 
