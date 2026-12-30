@@ -8,7 +8,7 @@
 #include <iostream>
 #include <sstream>
 #include <unistd.h>
-int main(int argc, char** argv) {
+int exercise_runtime(int argc, char** argv, bool translated) {
     if (argc < 3)
         return 2;
     void* library = dlopen(argv[1], RTLD_NOW);
@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
     if (mode < 0 || mode > 25 || mode == 1)
         return 2;
     configure(mode);
-    void* handle = dumper::discover_il2cpp(true, argc < 4);
+    void* handle = dumper::discover_il2cpp(true, argc < 4, translated);
     if (!handle) {
         std::cerr << "discovery failed\n";
         return 1;
@@ -45,7 +45,7 @@ int main(int argc, char** argv) {
     dumper::Outcome outcome;
     const bool result = dumper::dump_runtime(
         handle, root.string(),
-        dumper::DumpOptions{1, false, process, false, mode == 20 ? 0U : 300U}, &outcome);
+        dumper::DumpOptions{1, false, process, translated, mode == 20 ? 0U : 300U}, &outcome);
     std::ifstream input(destination);
     const std::string text(std::istreambuf_iterator<char>(input), {});
     using dumper::State;
@@ -210,3 +210,7 @@ int main(int argc, char** argv) {
     std::cout << (valid ? "runtime test passed" : "runtime test FAILED") << '\n';
     return valid ? 0 : 1;
 }
+
+#ifndef DUMPER_APP_FIXTURE
+int main(int argc, char** argv) { return exercise_runtime(argc, argv, false); }
+#endif

@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.example.declarationfixture">
+    <application android:testOnly="true" android:extractNativeLibs="true" android:hasCode="true" />
+    <instrumentation android:name="org.example.declarationfixture.Fixture"
+        android:targetPackage="org.example.declarationfixture" />
+</manifest>

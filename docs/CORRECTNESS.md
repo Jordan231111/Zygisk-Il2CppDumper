@@ -125,3 +125,24 @@ discovery timeout, JNI request acceptance and failure, and synthetic
 declaration output. The scheduling fixture never delivers a translated
 payload to an app. Compilation, callback tests, emulator execution and
 real provider or physical-device testing are separate levels of evidence.
+
+### Native and translated fixture
+
+On an isolated emulator, build the root Android CMake project for arm64-v8a
+as in the README. Then build the two test libraries and run the APK probe
+using the SDK and JDK on the build path.
+
+```sh
+cmake --build build/android --target declaration_fixture il2cpp
+python tests/android/run_fixture.py --serial emulator-5554 --build-dir build/android
+```
+
+For an x86_64 emulator that advertises the ARM64 ABI and an active native
+bridge, add `--translated`. An unsupported host fails explicitly. The script
+packages only ARM64 binaries and a self-test, signs with a disposable test
+identity and refuses to replace an existing fixture. It uninstalls the app
+after the run. The APK uses Android's normal JNI loader, a private cache and
+an entirely synthetic runtime. It checks ordinary success, calibration
+warnings, empty-report failure, declaration details and enum handling without
+primitive lookup. This covers guest execution independently of the callback
+mocks. It does not exercise a root provider's delivery of the module.

@@ -54,10 +54,19 @@ if(ANDROID)
     target_compile_options(lifecycle_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_link_libraries(lifecycle_tests PRIVATE callback_fixture dumper_core test_xdl log dl)
     target_link_options(lifecycle_tests PRIVATE -Wl,--wrap=pthread_create -Wl,--wrap=__android_log_print)
-    add_executable(runtime_tests tests/runtime_tests.cpp ${native_dir}/il2cpp_api.cpp
+    set(runtime_sources tests/runtime_tests.cpp ${native_dir}/il2cpp_api.cpp
         ${native_dir}/il2cpp_dump.cpp ${native_dir}/discovery.cpp)
+    add_executable(runtime_tests ${runtime_sources})
     target_link_libraries(runtime_tests PRIVATE dumper_core test_xdl log dl)
     target_compile_options(runtime_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    if(ANDROID_ABI STREQUAL "arm64-v8a")
+        add_library(declaration_fixture SHARED EXCLUDE_FROM_ALL tests/android/fixture.cpp
+            ${runtime_sources} ${native_dir}/hack.cpp)
+        target_compile_definitions(declaration_fixture PRIVATE DUMPER_APP_FIXTURE)
+        target_compile_options(declaration_fixture PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        target_link_libraries(declaration_fixture PRIVATE dumper_core test_xdl log dl)
+        target_link_options(declaration_fixture PRIVATE -Wl,-z,max-page-size=16384)
+    endif()
 endif()
 
 option(DUMPER_BENCHMARKS "Build the isolated output-staging benchmark" OFF)

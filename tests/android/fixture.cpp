@@ -1,0 +1,27 @@
+#include <cstdlib>
+#include <jni.h>
+#include <string>
+
+#ifndef __aarch64__
+#error "This probe must contain ARM64 code only"
+#endif
+int exercise_runtime(int argc, char** argv, bool translated);
+
+extern "C" JNIEXPORT jint JNICALL Java_org_example_declarationfixture_Fixture_exercise(
+    JNIEnv* env, jclass, jstring directory, jboolean guest) {
+    const auto* path = env->GetStringUTFChars(directory, nullptr);
+    if (!path)
+        return -1;
+    const int status = setenv("TMPDIR", path, 1);
+    env->ReleaseStringUTFChars(directory, path);
+    if (status != 0)
+        return -1;
+    char test[] = "fixture", library[] = "libil2cpp.so";
+    for (int mode : {0, 6, 9, 10, 22}) {
+        auto id = std::to_string(mode);
+        char* args[]{test, library, id.data(), nullptr};
+        if (exercise_runtime(3, args, guest == JNI_TRUE) != 0)
+            return mode + 1;
+    }
+    return 0;
+}
