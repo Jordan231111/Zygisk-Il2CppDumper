@@ -84,4 +84,18 @@ chown -R {uid}:{uid} {remote}
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (OSError, subprocess.SubprocessError) as error:
+        # Keep device stderr, but avoid a traceback containing a full shell
+        # script for routine ADB failures. Preserve any secondary diagnostics.
+        if isinstance(error, subprocess.CalledProcessError):
+            reason = f'ADB exited with status {error.returncode}'
+        elif isinstance(error, subprocess.TimeoutExpired):
+            reason = f'ADB timed out after {error.timeout} seconds'
+        else:
+            reason = str(error)
+        print(f'transfer=failed {reason}', file=sys.stderr)
+        for note in getattr(error, '__notes__', ()):
+            print(f'WARNING cleanup=failed {note}', file=sys.stderr)
+        sys.exit(1)

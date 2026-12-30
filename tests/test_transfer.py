@@ -92,7 +92,12 @@ class TransferTests(unittest.TestCase):
 case "$3 $4" in
     'shell id') echo 0;;
     'shell mktemp '*) echo /data/local/tmp/il2cppdumper-export.ABCD;;
-    'shell set -e'*) exit 0;;
+    'shell set -e'*)
+        if [ "$SCENARIO" = rejected ]; then
+            echo 'Expected a nonempty regular output file' >&2
+            exit 17
+        fi
+        exit 0;;
     'shell sha256sum '*) echo "$CHECKSUM";;
     'shell rm '*) exit 4;;
     'pull '*) printf 'one\\r\\ntwo\\n' > "$5";;
@@ -100,23 +105,29 @@ case "$3 $4" in
 esac
 """)
         adb.chmod(0o700)
-        for ok in (False, True):
-            with self.subTest(ok=ok):
-                env = {**os.environ, 'CHECKSUM':self.checksum if ok else 'a'*64,
-                     'PATH':str(adb.parent)+os.pathsep+os.environ['PATH']}
-                result = subprocess.run([sys.executable,'-W','error','-O',str(SCRIPT),
-                    '--serial','fixture','--source','/example/dump.cs','--output',str(self.output)],
-                    env=env,text=True,capture_output=True,timeout=20)
+        for scenario in ('checksum', 'rejected', 'verified'):
+            with self.subTest(scenario=scenario):
+                ok = scenario == 'verified'
+                env = {**os.environ, 'SCENARIO': scenario,
+                       'CHECKSUM': self.checksum if ok else 'a' * 64,
+                       'PATH': str(adb.parent) + os.pathsep + os.environ['PATH']}
+                result = subprocess.run(
+                    [sys.executable, '-W', 'error', '-O', str(SCRIPT), '--serial', 'fixture',
+                     '--source', '/example/dump.cs', '--output', str(self.output)],
+                    env=env, text=True, capture_output=True, timeout=20)
                 self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
-                self.assertIn('staging directory',result.stderr)
-                self.assertNotIn('Traceback',result.stderr)
+                self.assertIn('staging directory', result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
                 if ok:
-                    self.assertIn(self.checksum,result.stdout)
-                    self.assertIn('transfer=verified',result.stdout)
+                    self.assertIn(self.checksum, result.stdout)
+                    self.assertIn('transfer=verified', result.stdout)
+                elif scenario == 'rejected':
+                    self.assertIn('Expected a nonempty regular output file', result.stderr)
+                    self.assertIn('transfer=failed ADB exited with status 17', result.stderr)
                 else:
-                    self.assertIn('checksum mismatch',result.stderr)
-                self.assertEqual(self.output.read_bytes(),self.payload if ok else b'previous')
-                self.assertEqual(sorted(self.output.parent.iterdir()),sorted([self.output, adb]))
+                    self.assertIn('checksum mismatch', result.stderr)
+                self.assertEqual(self.output.read_bytes(), self.payload if ok else b'previous')
+                self.assertEqual(sorted(self.output.parent.iterdir()), sorted([self.output, adb]))
 
     def test_unexpected_staging_path_is_never_removed(self):
         self.remote = '/data/local/tmp'
