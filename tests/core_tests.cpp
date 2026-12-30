@@ -16,6 +16,7 @@
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
@@ -248,6 +249,56 @@ int main(int argc, char** argv) {
     {
         AtomicOutput output((root / "missing").string());
         CHECK(!output.good());
+    }
+    {
+        for (size_t size : {224U, 225U, 4096U}) {
+            const auto suffix = std::string(size, 'x');
+            const auto name = output_filename("sample.app:" + suffix);
+            CHECK(name.size() <= 232);
+            CHECK(name.starts_with("dump-~") == (size > 224));
+            CHECK(name != output_filename("sample.app:" + suffix + "z"));
+            CHECK(name == output_filename("sample.app:" + suffix));
+            AtomicOutput output(dir, name, 10);
+            CHECK(output.write("0123456789") && output.commit());
+            CHECK(!output.commit() && !output.write("a"));
+            CHECK(read_file(root / name) == "0123456789");
+        }
+        const auto name = output_filename("sample.app:" + std::string(84, '/'));
+        CHECK(name.starts_with("dump-~"));
+        CHECK(output_filename("sample.app:" + name.substr(5, name.size() - 8)) != name);
+        AtomicOutput output(dir, name);
+        CHECK(output.good() && output.write("expanded") && output.commit());
+        CHECK(read_file(root / name) == "expanded");
+    }
+    {
+        AtomicOutput older(dir), newer(dir);
+        CHECK(older.write("older") && newer.write("newer"));
+        CHECK(newer.commit() && read_file(root / "dump.cs") == "newer");
+        CHECK(older.commit() && read_file(root / "dump.cs") == "older");
+        CHECK(std::filesystem::create_directory(root / "cannot-replace"));
+        AtomicOutput failed(dir, "cannot-replace");
+        CHECK(failed.write("test") && !failed.commit());
+        CHECK(failed.error().starts_with("publish output:"));
+    }
+    for (const auto& file : std::filesystem::directory_iterator(root))
+        CHECK(!file.path().filename().string().ends_with(".tmp"));
+    {
+        // Abandon a writer without running destructors, as on abrupt process exit.
+        const auto child = fork();
+        CHECK(child >= 0);
+        if (child == 0) {
+            AtomicOutput interrupted(dir);
+            _exit(interrupted.write("truncated") ? 0 : 1);
+        }
+        int status = 0;
+        CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        CHECK(read_file(root / "dump.cs") == "older");
+        const auto leftover = root / (".dump.cs." + std::to_string(child) + ".0.tmp");
+        CHECK(std::filesystem::is_regular_file(leftover));
+        AtomicOutput recovery(dir);
+        CHECK(recovery.write("recovered") && recovery.commit());
+        CHECK(read_file(root / "dump.cs") == "recovered");
+        CHECK(std::filesystem::is_regular_file(leftover));
     }
     std::filesystem::create_directory_symlink(root, root / "symlink");
     {

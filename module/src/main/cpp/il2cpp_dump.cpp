@@ -952,6 +952,14 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
         LOGE("stage=output fatal=%s", output.error().c_str());
         return failed("output", output.error());
     }
+    if (filename.starts_with("dump-~")) {
+        auto original = options.process;
+        format::escape_name(original);
+        if (!output.write("// Process: " + original + "\n")) {
+            LOGE("stage=output fatal=%s", output.error().c_str());
+            return failed("output", output.error());
+        }
+    }
     struct ImageSnapshot {
         const Il2CppImage* image;
         std::string name;

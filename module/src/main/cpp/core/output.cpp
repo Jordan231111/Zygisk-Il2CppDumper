@@ -1,11 +1,30 @@
 #include "output.h"
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 namespace dumper {
+namespace {
+// Leave room for the dot, 10-digit PID, separators, attempt and .tmp.
+// A literal '~' is always escaped on the ordinary path. Two independent
+// non-cryptographic checksums distinguish long names with identical prefixes.
+constexpr size_t kFilenameLimit = 232;
+std::string compact_name(std::string_view suffix) {
+    uint64_t forward = 14695981039346656037ULL, reverse = 5381;
+    for (unsigned char c : suffix)
+        forward = (forward ^ c) * 1099511628211ULL;
+    for (auto i = suffix.rbegin(); i != suffix.rend(); ++i)
+        reverse = reverse * 33 + static_cast<unsigned char>(*i);
+    std::string result = "dump-~";
+    for (auto value : {forward, reverse})
+        for (int shift = 60; shift >= 0; shift -= 4)
+            result += "0123456789abcdef"[(value >> shift) & 15];
+    return result + ".cs";
+}
+} // namespace
 std::string output_filename(std::string_view process) {
     const auto colon = process.find(':');
     if (colon == std::string_view::npos)
@@ -14,7 +33,8 @@ std::string output_filename(std::string_view process) {
     // Escape the escape character too, so a literal "%2F" cannot alias "/".
     constexpr char hex[] = "0123456789ABCDEF";
     std::string filename = "dump-";
-    for (unsigned char c : process.substr(colon + 1)) {
+    const auto suffix = process.substr(colon + 1);
+    for (unsigned char c : suffix) {
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
             c == '_' || c == '.' || c == '-') {
             filename += static_cast<char>(c);
@@ -23,6 +43,8 @@ std::string output_filename(std::string_view process) {
             filename += hex[c >> 4];
             filename += hex[c & 15];
         }
+        if (filename.size() > kFilenameLimit - 3)
+            return compact_name(suffix);
     }
     filename += ".cs";
     return filename;
