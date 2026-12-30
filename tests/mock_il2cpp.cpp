@@ -277,7 +277,7 @@ EXPORTED const MethodInfo* il2cpp_class_get_methods(Il2CppClass* klass, void** i
     return nullptr;
 }
 EXPORTED uint32_t il2cpp_method_get_flags(const MethodInfo* method, uint32_t* flags) {
-    *flags = 0;
+    *flags = mode == 25 && method == &try_parse ? 0x1000 : 0;
     if (mode == 10 && method == &set_name)
         return 1;
     if (mode == 10 && method == &get_index)
@@ -329,13 +329,15 @@ ENUMERATION_API const Il2CppClass* il2cpp_image_get_class(const Il2CppImage*, si
 EXPORTED bool il2cpp_type_is_byref(const Il2CppType* type) { return type->byref; }
 EXPORTED uint32_t il2cpp_type_get_attrs(const Il2CppType* type) { return type->attrs; }
 EXPORTED const Il2CppType* il2cpp_class_enum_basetype(Il2CppClass*) {
+    if (mode == 24)
+        return &long_type;
     return mode == 19 ? nullptr : &int_type;
 }
 EXPORTED void il2cpp_field_static_get_value(FieldInfo* field, void* destination) {
     if (field->kind == 6 || field->kind == 7) {
         const int32_t value = field->kind == 6 ? 42 : 0;
         std::memcpy(destination, &value, sizeof(value));
-    } else if (field->kind == 8) {
+    } else if (field->kind == 8 || (field->kind == 1 && mode == 24)) {
         const uint64_t value = UINT64_MAX;
         std::memcpy(destination, &value, sizeof(value));
     } else if (field->kind >= 9 && field->kind <= 11) {

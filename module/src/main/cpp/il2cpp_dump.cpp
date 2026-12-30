@@ -73,6 +73,7 @@ class Writer {
                              std::chrono::duration_cast<std::chrono::seconds>(kDumpTimeout))) {}
 
     format::Totals totals;
+    std::string calibration_reason;
     size_t image_index{};
 
     std::string name(const char* pointer) {
@@ -214,7 +215,8 @@ class Writer {
     }
 
     void calibrate_method_layout() {
-        const auto unavailable = [](const char* reason) {
+        const auto unavailable = [this](const char* reason) {
+            calibration_reason = reason;
             LOGW("method_address_strategy=unavailable reason=%s", reason);
         };
         if (!api_.can_calibrate_methods()) {
@@ -1014,8 +1016,9 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     LOGI("registrations=owned-by-runtime private-registration-layout=unused");
     LOGI("stage=dump strategy=%s assemblies=%zu", image_api ? "image-API" : "managed-reflection",
          count);
-    for (const auto& entry : images) {
-        writer.image_index = static_cast<size_t>(&entry - images.data());
+    for (size_t i = 0; i < images.size(); ++i) {
+        const auto& entry = images[i];
+        writer.image_index = i;
         const auto previous = writer.totals.classes;
         const auto* image = entry.image;
         const auto& image_name = entry.name;
@@ -1082,6 +1085,7 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
         outcome->stage = "complete";
         outcome->state = totals.warnings() ? State::Warnings : State::Complete;
         outcome->totals = totals;
+        outcome->reason = writer.calibration_reason;
     }
     return true;
 }

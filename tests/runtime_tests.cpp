@@ -1,3 +1,4 @@
+#include "core/output.h"
 #include "discovery.h"
 #include "il2cpp_dump.h"
 #include "xdl.h"
@@ -22,7 +23,7 @@ int main(int argc, char** argv) {
     if (!configure || !attached || !method_address)
         return 2;
     const int mode = std::stoi(argv[2]);
-    if (mode < 0 || mode > 22 || mode == 1)
+    if (mode < 0 || mode > 25 || mode == 1)
         return 2;
     configure(mode);
     void* handle = dumper::discover_il2cpp(true, argc < 4);
@@ -33,16 +34,19 @@ int main(int argc, char** argv) {
     auto root =
         std::filesystem::temp_directory_path() / ("il2cpp-runtime-" + std::to_string(getpid()));
     std::filesystem::create_directories(root / "files");
+    std::string process = "test.il2cpp.fixture";
+    if (mode == 23)
+        process += ":" + std::string(84, '/');
+    auto destination = root / "files" / dumper::output_filename(process);
     {
-        std::ofstream previous(root / "files/dump.cs");
+        std::ofstream previous(destination);
         previous << "previous";
     }
     dumper::Outcome outcome;
     const bool result = dumper::dump_runtime(
         handle, root.string(),
-        dumper::DumpOptions{1, false, "test.il2cpp.fixture", false, mode == 20 ? 0U : 300U},
-        &outcome);
-    std::ifstream input(root / "files/dump.cs");
+        dumper::DumpOptions{1, false, process, false, mode == 20 ? 0U : 300U}, &outcome);
+    std::ifstream input(destination);
     const std::string text(std::istreambuf_iterator<char>(input), {});
     using dumper::State;
     const auto& t = outcome.totals;
@@ -98,15 +102,24 @@ int main(int argc, char** argv) {
                  t.incomplete_generics > 0;
         if (!valid)
             std::cerr << text.substr(0, 4096);
-    } else if (mode == 0 || mode == 6 || mode == 8 || mode == 14 || mode == 22) {
+    } else if (mode == 0 || mode == 6 || mode == 8 || mode == 14 || mode >= 22) {
         valid &= result && text.find("out System.Int32 result") != std::string::npos &&
-                 text.find("= -1;") != std::string::npos &&
+                 text.find(mode == 24 ? "Negative = 18446744073709551615;" : "Negative = -1;") !=
+                     std::string::npos &&
                  text.find("System.String Name { get; set; }") != std::string::npos &&
                  text.find("<invalid-name>") == std::string::npos;
         valid &= t.fields == 2 && t.properties == 1 && t.empty_images == size_t(mode == 14) &&
                  t.missing_va == size_t(mode == 6 ? 3 : 0) && t.missing_rva == t.missing_va &&
                  !t.partial_addresses &&
                  outcome.state == (mode == 6 ? State::Warnings : State::Complete);
+        if (mode == 6)
+            valid &= outcome.reason == "static-filter-field-absent";
+        if (mode == 23)
+            valid &= destination.filename().string().starts_with("dump-~") &&
+                     text.find("// Process: " + process + "\n") != std::string::npos;
+        if (mode == 25)
+            valid &= text.find("/* impl=0x1000 */ System.Boolean TryParse(System.String value, out "
+                               "System.Int32 result);") != std::string::npos;
         xdl_info_t info{};
         valid &= xdl_info(handle, XDL_DI_DLINFO, &info) == 0;
         std::ostringstream expected;
