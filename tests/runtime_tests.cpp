@@ -23,7 +23,7 @@ int exercise_runtime(int argc, char** argv, bool translated) {
     if (!configure || !attached || !method_address)
         return 2;
     const int mode = std::stoi(argv[2]);
-    if (mode < 0 || mode > 25 || mode == 1)
+    if (mode < 0 || mode > 28 || mode == 1)
         return 2;
     configure(mode);
     void* handle = dumper::discover_il2cpp(true, argc < 4, translated);
@@ -102,7 +102,7 @@ int exercise_runtime(int argc, char** argv, bool translated) {
                  t.incomplete_generics > 0;
         if (!valid)
             std::cerr << text.substr(0, 4096);
-    } else if (mode == 0 || mode == 6 || mode == 8 || mode == 14 || mode >= 22) {
+    } else if (mode == 0 || mode == 6 || mode == 8 || mode == 14 || (mode >= 22 && mode <= 25)) {
         valid &= result && text.find("out System.Int32 result") != std::string::npos &&
                  text.find(mode == 24 ? "Negative = 18446744073709551615;" : "Negative = -1;") !=
                      std::string::npos &&
@@ -193,6 +193,12 @@ int exercise_runtime(int argc, char** argv, bool translated) {
         case 21:
             stage = "dump";
             reason = "class output size limit exceeded";
+            break;
+        case 26:
+        case 27:
+        case 28:
+            stage = "dump";
+            reason = "unreadable type or class handle";
             break;
         default:
             valid = false;

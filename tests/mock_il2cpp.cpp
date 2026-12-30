@@ -215,6 +215,8 @@ EXPORTED Il2CppThread* il2cpp_thread_attach(Il2CppDomain*) {
 EXPORTED void il2cpp_thread_detach(Il2CppThread*) { --attached; }
 EXPORTED Il2CppThread* il2cpp_thread_current() { return nullptr; }
 EXPORTED Il2CppClass* il2cpp_class_from_type(const Il2CppType* type) {
+    if (mode == 27 && type == &string_type)
+        return reinterpret_cast<Il2CppClass*>(1);
     return type ? type->klass : nullptr;
 }
 EXPORTED const Il2CppType* il2cpp_class_get_type(Il2CppClass* klass) { return klass->type; }
@@ -285,6 +287,8 @@ EXPORTED uint32_t il2cpp_method_get_flags(const MethodInfo* method, uint32_t* fl
     return method->kind == 1 ? 0x16 : 6;
 }
 EXPORTED const Il2CppType* il2cpp_method_get_return_type(const MethodInfo* method) {
+    if (mode == 26 && method == &get_name)
+        return reinterpret_cast<const Il2CppType*>(1);
     return method->result;
 }
 EXPORTED const char* il2cpp_method_get_name(const MethodInfo* method) { return method->name; }
@@ -296,6 +300,8 @@ EXPORTED uint32_t il2cpp_method_get_param_count(const MethodInfo* method) {
     return method->parameters;
 }
 EXPORTED const Il2CppType* il2cpp_method_get_param(const MethodInfo* method, uint32_t index) {
+    if (mode == 28 && method == &try_parse && index == 0)
+        return reinterpret_cast<const Il2CppType*>(1);
     return index < method->parameters ? method->types[index] : nullptr;
 }
 EXPORTED const char* il2cpp_method_get_param_name(const MethodInfo*, uint32_t index) {

@@ -76,6 +76,21 @@ class Writer {
     std::string calibration_reason;
     size_t image_index{};
 
+    bool readable_handle(const void* pointer) {
+        if (!pointer)
+            return false;
+        const auto address = reinterpret_cast<uintptr_t>(pointer);
+        // Runtime types remain opaque. Only check that the handle points into
+        // readable storage before giving it back to an API that dereferences it.
+        // Refresh once for newly committed runtime allocations.
+        if (!maps_.readable(address, 1))
+            maps_ = Maps::read_self();
+        if (maps_.readable(address, 1))
+            return true;
+        error = "unreadable type or class handle";
+        return false;
+    }
+
     std::string name(const char* pointer) {
         if (!pointer) {
             ++totals.missing_names;
@@ -101,6 +116,8 @@ class Writer {
 
     std::string qualified(Il2CppClass* klass, bool include_namespace,
                           std::string* declared_space = nullptr) {
+        if (!readable_handle(klass))
+            return "<unknown>";
         auto result = name(api_.class_get_name(klass));
         if (result.find('`') != std::string::npos)
             ++totals.incomplete_generics;
@@ -119,6 +136,8 @@ class Writer {
                 result = "<unknown>." + result;
                 break;
             }
+            if (!readable_handle(owner))
+                return "<unknown>";
             owners[depth++] = klass;
             klass = owner;
             auto outer = name(api_.class_get_name(owner));
@@ -147,6 +166,8 @@ class Writer {
         }
         // Normalize compact runtime handles via Class::FromType. Never pass a
         // potentially compact handle to the raw private type-name formatter.
+        if (!readable_handle(type))
+            return "<unknown>";
         auto* klass = api_.class_from_type(type);
         if (!klass) {
             ++totals.missing_types;
@@ -165,7 +186,7 @@ class Writer {
     }
 
     bool byref(const Il2CppType* type) {
-        if (!type)
+        if (!readable_handle(type))
             return false;
         if (api_.type_is_byref)
             return api_.type_is_byref(type);
@@ -237,8 +258,9 @@ class Writer {
                 return;
             }
             const auto* field_type = api_.field_get_type(field);
-            auto* field_class = field_type ? api_.class_from_type(field_type) : nullptr;
-            if (!field_class || api_.class_is_valuetype(field_class)) {
+            auto* field_class =
+                readable_handle(field_type) ? api_.class_from_type(field_type) : nullptr;
+            if (!readable_handle(field_class) || api_.class_is_valuetype(field_class)) {
                 unavailable("filter-field-is-not-reference-type");
                 return;
             }
@@ -515,8 +537,10 @@ class Writer {
         };
         if (!type || !api_.field_static_get_value || !(flags & FIELD_ATTRIBUTE_STATIC))
             return unavailable("unavailable");
+        if (!readable_handle(type))
+            return unavailable("unreadable");
         auto* declared = api_.class_from_type(type);
-        if (!declared)
+        if (!readable_handle(declared))
             return unavailable("unavailable");
         const bool enumeration = api_.class_is_enum(declared);
         if (enumeration)
@@ -613,8 +637,9 @@ class Writer {
             if (i)
                 out << ", ";
             const auto* parameter = api_.method_get_param(method, i);
-            const auto attrs =
-                parameter && api_.type_get_attrs ? api_.type_get_attrs(parameter) : 0;
+            const auto attrs = readable_handle(parameter) && api_.type_get_attrs
+                                   ? api_.type_get_attrs(parameter)
+                                   : 0;
             if (byref(parameter)) {
                 const auto direction = attrs & (PARAM_ATTRIBUTE_IN | PARAM_ATTRIBUTE_OUT);
                 out << (direction == PARAM_ATTRIBUTE_OUT  ? "out "
@@ -674,7 +699,7 @@ class Writer {
             bool consistent = access.consistent;
             if (get && set) {
                 const auto equal = [&](const Il2CppType* a, const Il2CppType* b) {
-                    if (!a || !b)
+                    if (!readable_handle(a) || !readable_handle(b))
                         return false;
                     if (a == b)
                         return true;
