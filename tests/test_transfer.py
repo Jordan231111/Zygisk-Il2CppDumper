@@ -1,6 +1,7 @@
 """Exercise local replacement and failure cleanup without a device."""
 import hashlib
 import importlib.util
+import os
 import pathlib
 import subprocess
 import sys
@@ -83,6 +84,39 @@ class TransferTests(unittest.TestCase):
         self.assertIn('staging directory', error.exception.__notes__[0])
         self.assertEqual(list(self.output.parent.iterdir()), [self.output])
         self.assertEqual(self.output.read_bytes(), b'previous')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX executable fixture')
+    def test_cli_reports_transfer_and_cleanup_outcomes(self):
+        adb = self.output.parent / 'adb'
+        adb.write_text("""#!/bin/sh
+case "$3 $4" in
+    'shell id') echo 0;;
+    'shell mktemp '*) echo /data/local/tmp/il2cppdumper-export.ABCD;;
+    'shell set -e'*) exit 0;;
+    'shell sha256sum '*) echo "$CHECKSUM";;
+    'shell rm '*) exit 4;;
+    'pull '*) printf 'one\\r\\ntwo\\n' > "$5";;
+    *) exit 3;;
+esac
+""")
+        adb.chmod(0o700)
+        for ok in (False, True):
+            with self.subTest(ok=ok):
+                env = {**os.environ, 'CHECKSUM':self.checksum if ok else 'a'*64,
+                     'PATH':str(adb.parent)+os.pathsep+os.environ['PATH']}
+                result = subprocess.run([sys.executable,'-W','error','-O',str(SCRIPT),
+                    '--serial','fixture','--source','/example/dump.cs','--output',str(self.output)],
+                    env=env,text=True,capture_output=True,timeout=20)
+                self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
+                self.assertIn('staging directory',result.stderr)
+                self.assertNotIn('Traceback',result.stderr)
+                if ok:
+                    self.assertIn(self.checksum,result.stdout)
+                    self.assertIn('transfer=verified',result.stdout)
+                else:
+                    self.assertIn('checksum mismatch',result.stderr)
+                self.assertEqual(self.output.read_bytes(),self.payload if ok else b'previous')
+                self.assertEqual(sorted(self.output.parent.iterdir()),sorted([self.output, adb]))
 
     def test_unexpected_staging_path_is_never_removed(self):
         self.remote = '/data/local/tmp'

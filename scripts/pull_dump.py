@@ -31,6 +31,7 @@ def main():
     if not re.fullmatch(r'/data/local/tmp/il2cppdumper-export\.[A-Za-z0-9]+', remote):
         raise SystemExit('Unexpected staging directory returned by device')
     staged = remote + '/dump.cs'
+    published = False
     try:
         # A private staging directory keeps the copied app data accessible only
         # to root and the ADB shell. adb pull avoids su implementations using a PTY.
@@ -61,15 +62,25 @@ chown -R {uid}:{uid} {remote}
                 raise SystemExit('Dump checksum mismatch; previous local output preserved')
             local.chmod(0o600)
             local.replace(args.output)
-        print(f'{args.output}: SHA-256 {actual}')
+            published = True
+    except OSError as error:
+        if not published:
+            raise
+        print(f'WARNING local cleanup failed after verified replacement: {error}', file=sys.stderr)
     finally:
         failure = sys.exception()
         try:
             root(f'rm -f -- {staged} && rmdir {remote}')
         except (OSError, subprocess.SubprocessError) as error:
-            if failure is None:
-                raise
-            failure.add_note(f'Also failed to clean the staging directory {remote}: {error}')
+            message = f'Failed to clean the staging directory {remote}: {error}'
+            if failure is not None:
+                failure.add_note(message)
+            # SystemExit notes are not printed by the normal interpreter exit path.
+            if failure is None or isinstance(failure, SystemExit):
+                print(f'WARNING cleanup=failed {message}', file=sys.stderr)
+        else:
+            print('cleanup=complete', file=sys.stderr)
+    print(f'transfer=verified {args.output}: SHA-256 {actual}')
 
 
 if __name__ == '__main__':
