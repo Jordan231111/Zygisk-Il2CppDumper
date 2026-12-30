@@ -145,3 +145,19 @@ an entirely synthetic runtime. It checks ordinary success, calibration
 warnings, empty-report failure, declaration details and enum handling without
 primitive lookup. This covers guest execution independently of the callback
 mocks. It does not exercise a root provider's delivery of the module.
+
+For an installed-module lifecycle test, select
+`org.example.declarationfixture` in the module's target list before launch,
+then run the APK probe with `--zygisk --repeat 10`. The probe initializes
+the synthetic runtime and checks the file produced independently by the
+installed module. It never calls `dump_runtime` in this mode. Each trial
+clears only the disposable test app, and the script refuses to replace an
+existing fixture installation.
+
+Use `--repeat 10` without `--zygisk` as a control, after excluding the fixture
+from the installed module's target list. The direct-loader control exercises
+collection after Android loads the library. A provider must keep module code
+executable after post-specialization callbacks can start a worker. Transient
+replacement of those executable mappings can crash a worker before the
+synthetic runtime or a real app has initialized. A successful direct-loader
+control alone does not verify that provider lifecycle.

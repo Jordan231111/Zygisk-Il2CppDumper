@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <dlfcn.h>
 #include <jni.h>
 #include <string>
 
@@ -24,4 +25,18 @@ extern "C" JNIEXPORT jint JNICALL Java_org_example_declarationfixture_Fixture_ex
             return mode + 1;
     }
     return 0;
+}
+
+// Keep the synthetic runtime loaded while the installed module independently
+// discovers and enumerates it. This entry point never calls the dumper.
+extern "C" JNIEXPORT jboolean JNICALL Java_org_example_declarationfixture_Fixture_prepare(JNIEnv*,
+                                                                                          jclass) {
+    static void* library = dlopen("libil2cpp.so", RTLD_NOW);
+    if (!library)
+        return JNI_FALSE;
+    auto configure = reinterpret_cast<void (*)(int)>(dlsym(library, "fixture_configure"));
+    if (!configure)
+        return JNI_FALSE;
+    configure(0);
+    return JNI_TRUE;
 }

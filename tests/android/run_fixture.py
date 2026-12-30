@@ -20,9 +20,12 @@ def main():
     parser.add_argument('--serial', required=True)
     parser.add_argument('--build-dir', type=pathlib.Path, required=True)
     parser.add_argument('--translated', action='store_true')
+    parser.add_argument('--zygisk', action='store_true',
+                        help='Test an already installed module selecting this fixture package')
+    parser.add_argument('--repeat', type=int, default=1, help='Fresh process runs, up to 20')
     args = parser.parse_args()
-    if not args.serial.startswith('emulator-'):
-        parser.error('Use a dedicated Android emulator')
+    if not 1 <= args.repeat <= 20:
+        parser.error('--repeat must be between 1 and 20')
     adb = ['adb', '-s', args.serial]
     sdk = pathlib.Path(os.environ['ANDROID_HOME'])
     jar = sdk / 'platforms/android-37.2/android.jar'
@@ -62,13 +65,19 @@ def main():
             'env:FIXTURE_PASS', '--out', apk, root / 'aligned.apk', env=env)
         run(*adb, 'install', '-t', '--abi', 'arm64-v8a', apk)
         try:
-            result = shell('am', 'instrument', '-w', '-r', '-e', 'guest',
-                           str(args.translated).lower(), PACKAGE + '/.Fixture')
-            print(result)
-            if ('INSTRUMENTATION_RESULT: fixture=arm64-passed' not in result.splitlines()
-                    or 'INSTRUMENTATION_CODE: -1' not in result.splitlines()):
-                raise SystemExit('ARM64 application fixture failed')
-            print(f'ARM64 fixture passed, host={host} translated={args.translated} bridge={bridge}')
+            for trial in range(args.repeat):
+                if trial:
+                    shell('pm', 'clear', PACKAGE)
+                result = shell('am', 'instrument', '-w', '-r', '-e', 'guest',
+                               str(args.translated).lower(), '-e', 'zygisk',
+                               str(args.zygisk).lower(), PACKAGE + '/.Fixture')
+                print(result, flush=True)
+                expected = 'zygisk-passed' if args.zygisk else 'arm64-passed'
+                if (f'INSTRUMENTATION_RESULT: fixture={expected}' not in result.splitlines()
+                        or 'INSTRUMENTATION_CODE: -1' not in result.splitlines()):
+                    raise SystemExit('ARM64 application fixture failed')
+                print(f'ARM64 fixture passed, host={host} translated={args.translated} '
+                      f'bridge={bridge} zygisk={args.zygisk} trial={trial + 1}', flush=True)
         finally:
             run(*adb, 'uninstall', PACKAGE)
 
