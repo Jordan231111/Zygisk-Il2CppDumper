@@ -39,6 +39,8 @@ jobs:
         run: python -W error -O -m unittest discover -s tests -p 'test_*.py' -v
       - run: cmake -S . -B build/host -G Ninja -DDUMPER_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build/host && ctest --test-dir build/host --output-on-failure --output-junit results.xml
+      - name: Extended deterministic ELF stress
+        run: build/host/elf_tests --stress
       - name: Exercise 32-bit pointer and file-offset handling
         run: |
           sudo apt-get update -qq
@@ -104,10 +106,17 @@ jobs:
       - name: Verify installable module
         run: |
           cmp out/zygisk.zip out/*-release.zip
-          python scripts/verify_module.py out/zygisk.zip --expect-package "$TARGET_PACKAGE"
+          python -W error -O scripts/verify_module.py out/zygisk.zip --expect-package "$TARGET_PACKAGE" \
+            --manifest out/zygisk-release.json --expect-revision "$GITHUB_SHA"
+          cat out/zygisk-release.json
+          for file in module/.cxx/RelWithDebInfo/*/*/compile_commands.json; do
+            grep -m1 -e '-c .*il2cpp_dump.cpp' "$file"
+          done
       - name: Verify Debug module
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
-        run: python scripts/verify_module.py out/*-debug.zip --expect-package "$TARGET_PACKAGE"
+        run: |
+          python -W error -O scripts/verify_module.py out/*-debug.zip --expect-package "$TARGET_PACKAGE" \
+            --variant debug --manifest out/zygisk-debug.json --expect-revision "$GITHUB_SHA"
       - name: Build synthetic Android runtime tests
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: |
@@ -120,7 +129,7 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: |
           clang-tidy -p build/android module/src/main/cpp/core/*.cpp \
-            module/src/main/cpp/{discovery,il2cpp_api,il2cpp_dump}.cpp \
+            module/src/main/cpp/*.cpp \
             --checks='-*,clang-analyzer-*,bugprone-use-after-move,bugprone-sizeof-expression' \
             --warnings-as-errors='*' --quiet
       - name: Start Android 17 x86_64 emulator

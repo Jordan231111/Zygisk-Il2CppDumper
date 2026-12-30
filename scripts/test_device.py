@@ -12,14 +12,14 @@ parser.add_argument('--serial', required=True)
 parser.add_argument('--build-dir', type=pathlib.Path, required=True)
 args = parser.parse_args()
 adb = ['adb', '-s', args.serial]
-files = ['format_tests', 'core_tests', 'elf_tests', 'runtime_tests', 'libil2cpp.so', 'librenamed_runtime.so',
+files = ['lifecycle_tests', 'format_tests', 'core_tests', 'elf_tests', 'runtime_tests', 'libil2cpp.so', 'librenamed_runtime.so',
          'libhidden_runtime.so', 'libmissing_runtime.so', 'libcapabilities_runtime.so',
          'libcalibration_runtime.so', 'libgot_runtime.so']
 for name in files:
     if not (args.build_dir / name).is_file():
         parser.error(f'Missing {args.build_dir / name}; build the Android CMake test project first')
 commands = [
-    ['./format_tests'], ['./core_tests'], ['./elf_tests'], ['./runtime_tests', './libil2cpp.so', '0'],
+    ['./lifecycle_tests'], ['./format_tests'], ['./core_tests'], ['./elf_tests'], ['./runtime_tests', './libil2cpp.so', '0'],
     ['./runtime_tests', './libil2cpp.so', '2'], ['./runtime_tests', './libil2cpp.so', '4'],
     ['./runtime_tests', './librenamed_runtime.so', '0'], ['./runtime_tests', './librenamed_runtime.so', '3'],
     ['./runtime_tests', './libhidden_runtime.so', '0'], ['./runtime_tests', './libmissing_runtime.so', '5'],
@@ -42,7 +42,7 @@ subprocess.run(adb + ['shell', 'mkdir', '-m', '700', remote], check=True, timeou
 try:
     subprocess.run(adb + ['push', *[str(args.build_dir / name) for name in files], remote + '/'],
                    check=True, timeout=120)
-    subprocess.run(adb + ['shell', f'cd {remote} && chmod 700 format_tests core_tests elf_tests runtime_tests'],
+    subprocess.run(adb + ['shell', f'cd {remote} && chmod 700 lifecycle_tests format_tests core_tests elf_tests runtime_tests'],
                    check=True, timeout=15)
     for command in commands:
         script = f'cd {remote} && export TMPDIR={remote} LD_LIBRARY_PATH=. && {shlex.join(command)}'
