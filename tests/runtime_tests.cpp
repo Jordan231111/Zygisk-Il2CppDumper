@@ -22,6 +22,8 @@ int main(int argc, char** argv) {
     if (!configure || !attached || !method_address)
         return 2;
     const int mode = std::stoi(argv[2]);
+    if (mode < 0 || mode > 21 || mode == 1)
+        return 2;
     configure(mode);
     void* handle = dumper::discover_il2cpp(true, argc < 4);
     if (!handle) {
@@ -35,16 +37,76 @@ int main(int argc, char** argv) {
         std::ofstream previous(root / "files/dump.cs");
         previous << "previous";
     }
-    const bool result = dumper::dump_runtime(handle, root.string(),
-                                             dumper::DumpOptions{1, false, "test.il2cpp.fixture"});
+    dumper::Outcome outcome;
+    const bool result = dumper::dump_runtime(
+        handle, root.string(),
+        dumper::DumpOptions{1, false, "test.il2cpp.fixture", false, mode == 20 ? 0U : 300U},
+        &outcome);
     std::ifstream input(root / "files/dump.cs");
     const std::string text(std::istreambuf_iterator<char>(input), {});
-    bool valid = attached() == 0;
-    if (mode == 0 || mode == 6 || mode == 8) {
+    using dumper::State;
+    const auto& t = outcome.totals;
+    bool valid =
+        attached() == 0 && std::distance(std::filesystem::directory_iterator(root / "files"),
+                                         std::filesystem::directory_iterator{}) == 1;
+    if (result)
+        valid &= outcome.stage == "complete" && t.classes == 2 && t.methods == 3 &&
+                 text.ends_with("// Report: " + t.summary() + "\n");
+    if (result)
+        valid &= text.find(mode == 14 ? "// Type ID: 1.0" : "// Type ID: 0.0") != std::string::npos;
+    if (mode == 17 || mode == 18) {
+        valid &= result && outcome.state == State::Warnings && t.incomplete_owners > 0 &&
+                 text.find("class <unknown>.Player") != std::string::npos;
+    } else if (mode == 19) {
+        valid &= result && outcome.state == State::Warnings && t.unavailable_values == 1 &&
+                 text.find("Negative /* value unavailable */;") != std::string::npos;
+    } else if (mode == 10) {
+        constexpr std::string_view golden = R"CS(public class Container`1.Player
+{
+	// Fields
+	public const System.Int32 Answer = 42; // 0x0
+	public const System.Int32 Zero = 0; // 0x0
+	public const System.UInt64 Biggest = 18446744073709551615; // 0x0
+	public const System.String Nothing = null; // 0x0
+	public const System.String Empty = ""; // 0x0
+	public const System.String Text = "x\n\"\0"; // 0x0
+	public const Fixture.Container`1.Player Unknown /* value unsupported */; // 0x0
+	public System.Int32 a\x0Ab; // 0x0
+	public System.Int32 a?b; // 0x0
+	public System.Int32 a\\x0Ab; // 0x0
+	public System.Int32 名字😀; // 0x0
+	public System.Int32 broken\xFF; // 0x0
+	public System.Int32 <unknown>; // 0x0
+	public System.Int32 <invalid-name>; // 0x0
+
+	// Properties
+	public System.String Name { get; private set; }
+	public System.String Item[System.Int32 value] { private protected get; set; }
+	public System.String Item[System.String value] { get; }
+	public System.String Write[System.Int32 value] { set; }
+	public System.String Read { get; }
+	public System.String IPlayer.Name { get; private set; }
+	// Unknown property: Broken
+	// Inconsistent property: Mismatch
+
+	// Methods
+)CS";
+        valid &= result && text.find(golden) != std::string::npos &&
+                 outcome.state == State::Warnings && t.fields == 15 && t.properties == 8 &&
+                 t.incomplete_properties == 2 && t.unavailable_values == 1 &&
+                 t.missing_names == 1 && t.repaired_names == 3 && t.unreadable_names == 1 &&
+                 t.incomplete_generics > 0;
+        if (!valid)
+            std::cerr << text.substr(0, 4096);
+    } else if (mode == 0 || mode == 6 || mode == 8 || mode == 14) {
         valid &= result && text.find("out System.Int32 result") != std::string::npos &&
                  text.find("= -1;") != std::string::npos &&
                  text.find("System.String Name { get; set; }") != std::string::npos &&
                  text.find("<invalid-name>") == std::string::npos;
+        valid &= t.fields == 2 && t.properties == 1 && t.empty_images == size_t(mode == 14) &&
+                 t.missing_va == size_t(mode == 6 ? 3 : 0) && t.missing_rva == t.missing_va &&
+                 !t.partial_addresses &&
+                 outcome.state == (mode == 6 ? State::Warnings : State::Complete);
         xdl_info_t info{};
         valid &= xdl_info(handle, XDL_DI_DLINFO, &info) == 0;
         std::ostringstream expected;
@@ -60,8 +122,75 @@ int main(int argc, char** argv) {
             ++offset;
         }
         valid &= count == 3;
-    } else
-        valid &= !result && text == "previous";
+    } else {
+        std::string stage, reason;
+        switch (mode) {
+        case 2:
+            stage = "enumerate";
+            reason = "invalid-class-count";
+            break;
+        case 3:
+            stage = "reflection";
+            reason = "managed exception in Assembly.GetTypes";
+            break;
+        case 4:
+            stage = "initialize";
+#if defined(__aarch64__)
+            reason = "runtime-getters-unready-or-unsupported";
+#else
+            reason = "corlib-timeout";
+#endif
+            break;
+        case 5:
+            stage = "resolve";
+            reason = "il2cpp_class_get_name";
+            break;
+        case 7:
+            stage = "enumerate";
+            reason = "assembly-array-unreadable-or-changing";
+            break;
+        case 9:
+            stage = "output";
+            reason = "no-classes";
+            break;
+        case 11:
+            stage = "dump";
+            reason = "invalid setter parameter count";
+            break;
+        case 12:
+            stage = "dump";
+            reason = "invalid parameter count";
+            break;
+        case 13:
+            stage = "dump";
+            reason = "null class returned by image enumeration";
+            break;
+        case 15:
+            stage = "initialize";
+            reason = "thread-attach-failed";
+            break;
+        case 16:
+            stage = "dump";
+            reason = "field iterator limit exceeded";
+            break;
+        case 20:
+            stage = "dump";
+            reason = "dump deadline exceeded";
+            break;
+        case 21:
+            stage = "dump";
+            reason = "class output size limit exceeded";
+            break;
+        default:
+            valid = false;
+        }
+        valid &= !result && text == "previous" && outcome.stage == stage &&
+                 outcome.reason == reason &&
+                 outcome.state == ((mode == 4 || mode == 20) ? State::TimedOut : State::Failed);
+    }
+    if (!valid)
+        std::cerr << "mode=" << mode << " stage=" << outcome.stage << " reason=" << outcome.reason
+                  << " " << t.summary() << '\n';
     std::filesystem::remove_all(root);
     xdl_close(handle);
     dlclose(library);

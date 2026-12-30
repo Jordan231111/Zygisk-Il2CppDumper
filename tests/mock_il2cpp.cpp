@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #ifndef FIXTURE_LAYOUT_WORDS
 #define FIXTURE_LAYOUT_WORDS 0
 #endif
@@ -46,6 +47,8 @@ struct Il2CppObject {
 };
 struct Il2CppString {
     const char* text;
+    const char16_t* units{};
+    int32_t length{};
 };
 struct MethodInfo {
 #if FIXTURE_LAYOUT_WORDS > 0
@@ -118,12 +121,33 @@ MethodInfo get_name = make_method("get_Name", &string_type),
            get_enumerator = make_method("GetEnumerator", &player_type, 3),
            move_next = make_method("MoveNext", &bool_type, 4),
            get_current = make_method("get_Current", &player_type, 5);
+MethodInfo get_index = make_method("get_Item", &string_type, 0, 1, &int_type),
+           set_index = make_method("set_Item", &void_type, 0, 2, &int_type, &string_type),
+           get_text = make_method("get_Item", &string_type, 0, 1, &string_type);
+PropertyInfo indexed{"Item", &get_index, &set_index}, text_index{"Item", &get_text, nullptr},
+    only_set{"Write", nullptr, &set_index}, only_get{"Read", &get_name, nullptr},
+    explicit_name{"IPlayer.Name", &get_name, &set_name}, incomplete{"Broken", nullptr, nullptr},
+    mismatch{"Mismatch", &get_text, &set_index};
 PropertyInfo name_property{"Name", &get_name, &set_name};
 FieldInfo player_id{"id", &int_type, 6, 16, 0}, enum_negative{"Negative", &state_type, 0x56, 0, 1},
     filter_first{"FilterTypeName", &player_type, 0x16, 0, 2},
     filter_second{"FilterTypeNameIgnoreCase", &player_type, 0x16, 0, 3},
     delegate_pointer{"method_ptr", &intptr_type, 6, 0, 4},
     delegate_method{"method", &intptr_type, 6, 0, 5};
+Il2CppClass outer{"Container`1", "Fixture", 0}, long_class{"UInt64", "System", 0};
+Il2CppType long_type{&long_class};
+Il2CppString empty_string{nullptr, u"", 0}, escaped_string{nullptr, u"x\n\"\0", 4};
+FieldInfo answer{"Answer", &int_type, 0x56, 0, 6}, zero{"Zero", &int_type, 0x56, 0, 7},
+    biggest{"Biggest", &long_type, 0x56, 0, 8}, nothing{"Nothing", &string_type, 0x56, 0, 9},
+    empty{"Empty", &string_type, 0x56, 0, 10}, text{"Text", &string_type, 0x56, 0, 11},
+    unknown{"Unknown", &player_type, 0x56, 0, 12}, newline{"a\nb", &int_type, 6, 0, 0},
+    question{"a?b", &int_type, 6, 0, 0}, literal{"a\\x0Ab", &int_type, 6, 0, 0},
+    unicode{"名字😀", &int_type, 6, 0, 0}, bad{"broken\xFF", &int_type, 6, 0, 0},
+    missing{nullptr, &int_type, 6, 0, 0},
+    unreadable{reinterpret_cast<const char*>(1), &int_type, 6, 0, 0};
+Il2CppImage empty_image{"Empty.dll"};
+Il2CppAssembly empty_assembly{&empty_image};
+const Il2CppAssembly* mixed[]{&empty_assembly, &assembly};
 Il2CppObject delegate_first{&delegate_class, reinterpret_cast<uintptr_t>(&first_filter)},
     delegate_second{&delegate_class, reinterpret_cast<uintptr_t>(&second_filter)},
     reflection_assembly{&assembly_class}, reflection_array{&array_class},
@@ -168,6 +192,10 @@ EXPORTED const Il2CppImage* il2cpp_get_corlib() {
 }
 EXPORTED Il2CppDomain* il2cpp_domain_get() { return current_domain; }
 EXPORTED const Il2CppAssembly** il2cpp_domain_get_assemblies(const Il2CppDomain*, size_t* size) {
+    if (mode == 14) {
+        *size = 2;
+        return mixed;
+    }
     *size = 1;
     ++assembly_queries;
     if ((mode == 7 && assembly_queries % 2 == 0) || (mode == 8 && assembly_queries > 1))
@@ -179,6 +207,8 @@ EXPORTED const Il2CppImage* il2cpp_assembly_get_image(const Il2CppAssembly* valu
 }
 EXPORTED const char* il2cpp_image_get_name(const Il2CppImage* value) { return value->name; }
 EXPORTED Il2CppThread* il2cpp_thread_attach(Il2CppDomain*) {
+    if (mode == 15)
+        return nullptr;
     ++attached;
     return &thread;
 }
@@ -197,12 +227,33 @@ const char* il2cpp_class_get_name(Il2CppClass* klass) {
 EXPORTED const char* il2cpp_class_get_name(Il2CppClass* klass) { return klass->name; }
 #endif
 EXPORTED const char* il2cpp_class_get_namespace(Il2CppClass* klass) { return klass->space; }
-EXPORTED int il2cpp_class_get_flags(const Il2CppClass*) { return 1; }
+EXPORTED int il2cpp_class_get_flags(const Il2CppClass* klass) {
+    return (mode == 10 || mode == 17 || mode == 18) && klass == &player_class ? 2 : 1;
+}
+EXPORTED Il2CppClass* il2cpp_class_get_declaring_type(Il2CppClass* klass) {
+    if (mode == 18)
+        return klass;
+    return mode == 10 && klass == &player_class ? &outer : nullptr;
+}
+EXPORTED int32_t il2cpp_string_length(Il2CppString* value) { return value->length; }
+EXPORTED const char16_t* il2cpp_string_chars(Il2CppString* value) { return value->units; }
 EXPORTED bool il2cpp_class_is_valuetype(const Il2CppClass* klass) { return klass->kind == 2; }
 EXPORTED bool il2cpp_class_is_enum(const Il2CppClass* klass) { return klass->kind == 2; }
 EXPORTED Il2CppClass* il2cpp_class_get_parent(Il2CppClass*) { return nullptr; }
 EXPORTED Il2CppClass* il2cpp_class_get_interfaces(Il2CppClass*, void**) { return nullptr; }
 EXPORTED FieldInfo* il2cpp_class_get_fields(Il2CppClass* klass, void** iterator) {
+    if (klass->kind == 1 && mode == 10)
+        return iterate(std::array{&answer, &zero, &biggest, &nothing, &empty, &text, &unknown,
+                                  &newline, &question, &literal, &unicode, &bad, &missing,
+                                  &unreadable},
+                       iterator);
+    if (mode == 21 && klass->kind == 1) {
+        static const std::string very_long(65535, 'z');
+        static FieldInfo large{very_long.c_str(), &int_type, 6, 0, 0};
+        return &large;
+    }
+    if (klass->kind == 1 && mode == 16)
+        return &player_id;
     if (klass->kind == 1)
         return iterate(std::array{&player_id}, iterator);
     if (klass->kind == 2)
@@ -210,6 +261,12 @@ EXPORTED FieldInfo* il2cpp_class_get_fields(Il2CppClass* klass, void** iterator)
     return nullptr;
 }
 EXPORTED const PropertyInfo* il2cpp_class_get_properties(Il2CppClass* klass, void** iterator) {
+    if (klass->kind == 1 && mode == 10)
+        return iterate(std::array{&name_property, &indexed, &text_index, &only_set, &only_get,
+                                  &explicit_name, &incomplete, &mismatch},
+                       iterator);
+    if (klass->kind == 1 && mode == 11)
+        return iterate(std::array{&indexed}, iterator);
     return klass->kind == 1 ? iterate(std::array{&name_property}, iterator) : nullptr;
 }
 EXPORTED const MethodInfo* il2cpp_class_get_methods(Il2CppClass* klass, void** iterator) {
@@ -221,6 +278,10 @@ EXPORTED const MethodInfo* il2cpp_class_get_methods(Il2CppClass* klass, void** i
 }
 EXPORTED uint32_t il2cpp_method_get_flags(const MethodInfo* method, uint32_t* flags) {
     *flags = 0;
+    if (mode == 10 && method == &set_name)
+        return 1;
+    if (mode == 10 && method == &get_index)
+        return 2;
     return method->kind == 1 ? 0x16 : 6;
 }
 EXPORTED const Il2CppType* il2cpp_method_get_return_type(const MethodInfo* method) {
@@ -228,6 +289,10 @@ EXPORTED const Il2CppType* il2cpp_method_get_return_type(const MethodInfo* metho
 }
 EXPORTED const char* il2cpp_method_get_name(const MethodInfo* method) { return method->name; }
 EXPORTED uint32_t il2cpp_method_get_param_count(const MethodInfo* method) {
+    if (mode == 11 && method == &set_index)
+        return 4097;
+    if (mode == 12 && method == &try_parse)
+        return 4097;
     return method->parameters;
 }
 EXPORTED const Il2CppType* il2cpp_method_get_param(const MethodInfo* method, uint32_t index) {
@@ -248,20 +313,37 @@ EXPORTED const Il2CppType* il2cpp_field_get_type(FieldInfo* field) { return fiel
 EXPORTED const char* il2cpp_field_get_name(FieldInfo* field) { return field->name; }
 EXPORTED size_t il2cpp_field_get_offset(FieldInfo* field) { return field->offset; }
 #ifndef FIXTURE_LEGACY
-ENUMERATION_API size_t il2cpp_image_get_class_count(const Il2CppImage*) {
+ENUMERATION_API size_t il2cpp_image_get_class_count(const Il2CppImage* img) {
+    if (img == &empty_image)
+        return 0;
     if (mode == 9)
         return 0;
     return mode == 2 ? 1000001 : 2;
 }
 ENUMERATION_API const Il2CppClass* il2cpp_image_get_class(const Il2CppImage*, size_t index) {
+    if (mode == 13)
+        return nullptr;
     return index == 0 ? &player_class : &state_class;
 }
 #endif
 EXPORTED bool il2cpp_type_is_byref(const Il2CppType* type) { return type->byref; }
 EXPORTED uint32_t il2cpp_type_get_attrs(const Il2CppType* type) { return type->attrs; }
-EXPORTED const Il2CppType* il2cpp_class_enum_basetype(Il2CppClass*) { return &int_type; }
+EXPORTED const Il2CppType* il2cpp_class_enum_basetype(Il2CppClass*) {
+    return mode == 19 ? nullptr : &int_type;
+}
 EXPORTED void il2cpp_field_static_get_value(FieldInfo* field, void* destination) {
-    if (field->kind == 1) {
+    if (field->kind == 6 || field->kind == 7) {
+        const int32_t value = field->kind == 6 ? 42 : 0;
+        std::memcpy(destination, &value, sizeof(value));
+    } else if (field->kind == 8) {
+        const uint64_t value = UINT64_MAX;
+        std::memcpy(destination, &value, sizeof(value));
+    } else if (field->kind >= 9 && field->kind <= 11) {
+        auto* value = field->kind == 9    ? nullptr
+                      : field->kind == 10 ? &empty_string
+                                          : &escaped_string;
+        std::memcpy(destination, &value, sizeof(value));
+    } else if (field->kind == 1) {
         const int32_t value = -1;
         std::memcpy(destination, &value, sizeof(value));
     } else {
@@ -269,7 +351,12 @@ EXPORTED void il2cpp_field_static_get_value(FieldInfo* field, void* destination)
         std::memcpy(destination, &value, sizeof(value));
     }
 }
-EXPORTED Il2CppClass* il2cpp_class_from_name(const Il2CppImage*, const char*, const char* name) {
+EXPORTED Il2CppClass* il2cpp_class_from_name(const Il2CppImage*, const char* space,
+                                             const char* name) {
+    if (std::strcmp(space, "System") == 0)
+        for (auto* primitive : {&int_class, &intptr_class, &string_class, &long_class, &bool_class})
+            if (std::strcmp(primitive->name, name) == 0)
+                return primitive;
     if (std::strcmp(name, "Module") == 0)
         return &module_class;
     if (std::strcmp(name, "Assembly") == 0)

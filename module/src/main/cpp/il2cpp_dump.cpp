@@ -12,9 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cstring>
-#include <iomanip>
 #include <limits>
-#include <sstream>
 #include <sys/stat.h>
 #include <thread>
 #include <unordered_map>
@@ -65,90 +63,96 @@ bool snapshot_assemblies(Il2CppApi& api, const Il2CppDomain* domain, const Memor
     return false;
 }
 
-std::string access_modifier(uint32_t flags, bool method) {
-    const auto access = flags & 7U; // ECMA-335 member access bits, identical for fields/methods.
-    switch (access) {
-    case 1:
-        return "private ";
-    case 2:
-        return "private protected ";
-    case 3:
-        return "internal ";
-    case 4:
-        return "protected ";
-    case 5:
-        return "protected internal ";
-    case 6:
-        return "public ";
-    default:
-        return method ? "private " : "";
-    }
-}
-std::string method_modifier(uint32_t flags) {
-    std::string result = access_modifier(flags, true);
-    if (flags & METHOD_ATTRIBUTE_STATIC)
-        result += "static ";
-    if (flags & METHOD_ATTRIBUTE_ABSTRACT) {
-        result += "abstract ";
-        if (!(flags & METHOD_ATTRIBUTE_NEW_SLOT))
-            result += "override ";
-    } else if (flags & METHOD_ATTRIBUTE_FINAL) {
-        if (flags & METHOD_ATTRIBUTE_VIRTUAL && !(flags & METHOD_ATTRIBUTE_NEW_SLOT))
-            result += "sealed override ";
-    } else if (flags & METHOD_ATTRIBUTE_VIRTUAL) {
-        result += (flags & METHOD_ATTRIBUTE_NEW_SLOT) ? "virtual " : "override ";
-    }
-    if (flags & METHOD_ATTRIBUTE_PINVOKE_IMPL)
-        result += "extern ";
-    return result;
-}
-
+using format::Text;
 class Writer {
   public:
-    Writer(Il2CppApi& api, AtomicOutput& output, uintptr_t base)
-        : api_(api), output_(output), base_(base), maps_(Maps::read_self()) {}
+    Writer(Il2CppApi& api, AtomicOutput& output, uintptr_t base, unsigned format_seconds)
+        : api_(api), output_(output), base_(base), maps_(Maps::read_self()),
+          deadline_(Clock::now() +
+                    std::min(std::chrono::seconds(format_seconds),
+                             std::chrono::duration_cast<std::chrono::seconds>(kDumpTimeout))) {}
+
+    format::Totals totals;
+    size_t image_index{};
 
     std::string name(const char* pointer) {
-        if (!pointer)
+        if (!pointer) {
+            ++totals.missing_names;
             return "<unknown>";
-        if (const auto found = names_.find(pointer); found != names_.end())
+        }
+        if (const auto found = names_.find(pointer); found != names_.end()) {
+            ++totals.name_hits;
             return found->second;
+        }
         auto result = memory_.string(reinterpret_cast<uintptr_t>(pointer), maps_, kMaxNameBytes);
         if (!result) {
-            if (++invalid_names <= 3)
-                LOGW("stage=format invalid_name=%p", static_cast<const void*>(pointer));
+            ++totals.unreadable_names;
             return "<invalid-name>";
         }
-        for (char& character : *result) {
-            const auto byte = static_cast<unsigned char>(character);
-            if (byte < 32 || byte == 127)
-                character = '?';
-        }
+        if (format::escape_name(*result))
+            ++totals.repaired_names;
         if (names_.size() < 65536 && result->size() <= kMaxNameCacheBytes - name_cache_bytes_) {
             name_cache_bytes_ += result->size();
             names_.emplace(pointer, *result);
         }
-        return *result;
+        return std::move(*result);
     }
 
-    std::string_view type_name(const Il2CppType* type) {
-        if (!type)
-            return "<unknown>";
-        if (auto it = type_names_.find(type); it != type_names_.end())
-            return it->second;
-        std::string result;
-        if (auto* klass = api_.class_from_type(type)) {
-            // Metadata v39 can supply compact type handles to member accessors.
-            // Class::FromType normalizes those handles; the raw Type::GetName
-            // export can misinterpret them as a full private Il2CppType.
-            result = name(api_.class_get_name(klass));
+    std::string qualified(Il2CppClass* klass, bool include_namespace,
+                          std::string* declared_space = nullptr) {
+        auto result = name(api_.class_get_name(klass));
+        if (result.find('`') != std::string::npos)
+            ++totals.incomplete_generics;
+        // Preserve metadata arity, even when no concrete arguments are available.
+        // Stop on cycles and missing parents. A parent class is not a declaring type.
+        std::array<Il2CppClass*, 32> owners{};
+        size_t depth = 0;
+        while ((api_.class_get_flags(klass) & TYPE_ATTRIBUTE_VISIBILITY_MASK) >=
+               TYPE_ATTRIBUTE_NESTED_PUBLIC) {
+            auto* owner =
+                api_.class_get_declaring_type ? api_.class_get_declaring_type(klass) : nullptr;
+            if (!owner || depth == owners.size() || owner == klass ||
+                std::find(owners.begin(), owners.begin() + depth, owner) !=
+                    owners.begin() + depth) {
+                ++totals.incomplete_owners;
+                result = "<unknown>." + result;
+                break;
+            }
+            owners[depth++] = klass;
+            klass = owner;
+            auto outer = name(api_.class_get_name(owner));
+            if (outer.find('`') != std::string::npos)
+                ++totals.incomplete_generics;
+            result = outer + "." + result;
+        }
+        if (declared_space)
+            *declared_space = name(api_.class_get_namespace(klass));
+        if (include_namespace) {
             const auto space = name(api_.class_get_namespace(klass));
             if (!space.empty() && space != "<unknown>")
                 result = space + "." + result;
-        } else
-            result = "<unknown>";
-        // Byref is written as ref/out/in by the member formatter.
-        if (!result.empty() && result.back() == '&')
+        }
+        return result;
+    }
+
+    std::string_view type_name(const Il2CppType* type) {
+        if (!type) {
+            ++totals.missing_types;
+            return "<unknown>";
+        }
+        if (auto it = type_names_.find(type); it != type_names_.end()) {
+            ++totals.type_hits;
+            return it->second;
+        }
+        // Normalize compact runtime handles via Class::FromType. Never pass a
+        // potentially compact handle to the raw private type-name formatter.
+        auto* klass = api_.class_from_type(type);
+        if (!klass) {
+            ++totals.missing_types;
+            return "<unknown>";
+        }
+        auto result = qualified(klass, true);
+        if (!result.empty() && result.back() == '&' && byref(type))
             result.pop_back();
         if (type_names_.size() >= 1000000 ||
             result.size() > kMaxTypeCacheBytes - type_cache_bytes_) {
@@ -164,23 +168,29 @@ class Writer {
             return false;
         if (api_.type_is_byref)
             return api_.type_is_byref(type);
+        const auto incomplete = [&] {
+            ++totals.missing_parameters;
+            return false;
+        };
         if (api_.type_get_object && api_.object_get_class && api_.class_get_method_from_name &&
             api_.runtime_invoke && api_.object_unbox) {
             auto* reflected = api_.type_get_object(type);
             if (!reflected)
-                return false;
+                return incomplete();
             auto* klass = api_.object_get_class(reflected);
             if (!klass)
-                return false;
+                return incomplete();
             const auto* getter = api_.class_get_method_from_name(klass, "get_IsByRef", 0);
             auto* boxed = invoke(getter, reflected, nullptr, "Type.IsByRef");
             if (!boxed)
-                return false;
+                return incomplete();
             const auto result =
                 memory_.read<uint8_t>(reinterpret_cast<uintptr_t>(api_.object_unbox(boxed)));
-            return result && *result == 1;
+            if (!result || *result > 1)
+                return incomplete();
+            return *result == 1;
         }
-        return false;
+        return incomplete();
     }
 
     Il2CppObject* invoke(const MethodInfo* method, void* instance, void** args, const char* stage) {
@@ -290,13 +300,17 @@ class Writer {
             error = "null class returned by image enumeration";
             return false;
         }
-        if (Clock::now() > deadline_) {
+        if (Clock::now() >= deadline_) {
             error = "dump deadline exceeded";
             return false;
         }
-        std::ostringstream out;
-        out << "\n// Dll : " << image << "\n// Namespace: " << name(api_.class_get_namespace(klass))
-            << '\n';
+        auto& out = buffer_;
+        out.clear();
+        std::string space;
+        const auto label = qualified(klass, false, &space);
+        out << "\n// Type ID: " << std::to_string(image_index) << "."
+            << std::to_string(totals.classes) << "\n// Dll : " << image
+            << "\n// Namespace: " << space << '\n';
         const auto flags = static_cast<uint32_t>(api_.class_get_flags(klass));
         const bool value_type = api_.class_is_valuetype(klass), is_enum = api_.class_is_enum(klass);
         if (flags & TYPE_ATTRIBUTE_SERIALIZABLE)
@@ -331,7 +345,7 @@ class Writer {
                 : is_enum                          ? "enum "
                 : value_type                       ? "struct "
                                                    : "class ");
-        out << name(api_.class_get_name(klass));
+        out << label;
         bool parent_written = false;
         auto* parent = api_.class_get_parent(klass);
         if (!value_type && !is_enum && parent) {
@@ -354,7 +368,7 @@ class Writer {
             parent_written = true;
         }
         out << "\n{\n\t// Fields\n";
-        if (!fields(out, klass, is_enum))
+        if (!fields(out, klass))
             return false;
         out << "\n\t// Properties\n";
         if (!properties(out, klass))
@@ -369,7 +383,7 @@ class Writer {
             error = output_.error();
             return false;
         }
-        ++classes;
+        ++totals.classes;
         return true;
     }
 
@@ -395,7 +409,20 @@ class Writer {
                 break;
             }
         }
-        auto simple_name = image_name.substr(0, image_name.rfind('.'));
+        // Only display names are escaped. Managed lookup requires the original bytes.
+        const auto original = memory_.string(
+            reinterpret_cast<uintptr_t>(api_.image_get_name(image)), maps_, kMaxNameBytes);
+        if (!original) {
+            error = "unreadable reflection image name";
+            return false;
+        }
+        auto display = *original;
+        format::escape_name(display);
+        if (display != image_name) {
+            error = "changing reflection image name";
+            return false;
+        }
+        auto simple_name = original->substr(0, original->rfind('.'));
         void* args[] = {api_.string_new(simple_name.c_str())};
         auto* assembly = invoke(load, nullptr, args, "Assembly.Load(string)");
         if (!assembly) {
@@ -452,33 +479,89 @@ class Writer {
             if (index == kMaxClassesPerImage)
                 break;
             auto* type = invoke(current, enumerator, nullptr, "IEnumerator.Current");
-            if (!type || !write_type(api_.class_from_system_type(
-                                         reinterpret_cast<Il2CppReflectionType*>(type)),
-                                     image_name))
+            if (!type) {
+                if (error.empty())
+                    error = "IEnumerator.Current returned null";
+                return false;
+            }
+            if (!write_type(
+                    api_.class_from_system_type(reinterpret_cast<Il2CppReflectionType*>(type)),
+                    image_name))
                 return false;
         }
-        (void)image;
         error = "reflection class limit exceeded";
         return false;
     }
 
-    size_t classes{}, method_count{}, invalid_names{}, missing_addresses{};
     std::string error;
 
   private:
-    bool check_output(const std::ostringstream& out) {
+    bool check_output(const Text& out) {
         if (!error.empty())
             return false;
         if (!out)
-            error = "class formatting failed";
-        else if (out.view().size() > kMaxClassBytes)
             error = "class output size limit exceeded";
-        else if (Clock::now() > deadline_)
+        else if (Clock::now() >= deadline_)
             error = "dump deadline exceeded";
         return error.empty();
     }
 
-    bool fields(std::ostringstream& out, Il2CppClass* klass, bool is_enum) {
+    void constant(Text& out, FieldInfo* field, const Il2CppType* type, uint32_t flags) {
+        auto unavailable = [&](std::string_view reason) {
+            out << " /* value " << reason << " */";
+            ++totals.unavailable_values;
+        };
+        if (!type || !api_.field_static_get_value || !(flags & FIELD_ATTRIBUTE_STATIC) ||
+            !api_.class_from_name)
+            return unavailable("unavailable");
+        auto* declared = api_.class_from_type(type);
+        if (!declared)
+            return unavailable("unavailable");
+        const bool enumeration = api_.class_is_enum(declared);
+        if (enumeration)
+            type = api_.class_enum_basetype ? api_.class_enum_basetype(declared) : nullptr;
+        if (!type)
+            return unavailable("unavailable");
+        const auto label = type_name(type);
+        constexpr std::array<std::string_view, 13> types{
+            "System.SByte",  "System.Byte",   "System.Int16",  "System.UInt16", "System.Int32",
+            "System.UInt32", "System.Int64",  "System.UInt64", "System.Char",   "System.Boolean",
+            "System.Single", "System.Double", "System.String"};
+        const auto end = enumeration ? types.begin() + 8 : types.end();
+        if (std::find(types.begin(), end, label) == end)
+            return unavailable("unsupported");
+        // A matching display name alone cannot prove the storage width.
+        auto* primitive = api_.class_from_name(api_.get_corlib(), "System", label.data() + 7);
+        if (!primitive || primitive != api_.class_from_type(type))
+            return unavailable("unavailable");
+        if (label == "System.String") {
+            Il2CppString* value = nullptr;
+            api_.field_static_get_value(field, &value);
+            if (!value) {
+                out << " = null";
+                return;
+            }
+            if (!api_.string_length || !api_.string_chars)
+                return unavailable("unavailable");
+            const auto length = api_.string_length(value);
+            if (length < 0 || static_cast<size_t>(length) > kMaxNameBytes)
+                return unavailable("outside string budget");
+            std::u16string units(static_cast<size_t>(length), u'\0');
+            if (length && !memory_.read(reinterpret_cast<uintptr_t>(api_.string_chars(value)),
+                                        units.data(), units.size() * sizeof(char16_t)))
+                return unavailable("unreadable");
+            out << " = " << format::quoted(units, '"');
+            return;
+        }
+        alignas(uint64_t) std::array<std::byte, 8> bytes{};
+        api_.field_static_get_value(field, bytes.data());
+        const auto literal = format::number(label, bytes);
+        if (literal.empty())
+            return unavailable("invalid");
+        out << " = " << literal;
+    }
+
+    bool fields(Text& out, Il2CppClass* klass) {
         void* iterator = nullptr;
         size_t count = 0;
         while (auto* field = api_.class_get_fields(klass, &iterator)) {
@@ -489,7 +572,7 @@ class Writer {
                 return false;
             }
             const auto flags = static_cast<uint32_t>(api_.field_get_flags(field));
-            out << '\t' << access_modifier(flags, false);
+            out << '\t' << format::access(flags, false);
             if (flags & FIELD_ATTRIBUTE_LITERAL)
                 out << "const ";
             else {
@@ -498,44 +581,56 @@ class Writer {
                 if (flags & FIELD_ATTRIBUTE_INIT_ONLY)
                     out << "readonly ";
             }
-            out << type_name(api_.field_get_type(field)) << ' ' << name(api_.field_get_name(field));
-            if (is_enum && (flags & FIELD_ATTRIBUTE_LITERAL) && api_.class_enum_basetype &&
-                api_.field_static_get_value) {
-                const auto underlying = type_name(api_.class_enum_basetype(klass));
-                std::array<std::byte, 8> value{};
-                // Only primitive integral enum storage may be copied into this buffer.
-                const std::array<std::string_view, 8> names{
-                    "System.SByte", "System.Byte",   "System.Int16", "System.UInt16",
-                    "System.Int32", "System.UInt32", "System.Int64", "System.UInt64"};
-                const auto found = std::find(names.begin(), names.end(), underlying);
-                if (found != names.end()) {
-                    api_.field_static_get_value(field, value.data());
-                    const auto index = static_cast<size_t>(found - names.begin());
-                    const size_t width = size_t{1} << (index / 2);
-                    uint64_t integer{};
-                    std::memcpy(&integer, value.data(), width);
-                    out << " = " << std::dec;
-                    if (index % 2 == 0) {
-                        if (width < 8 && (integer & (uint64_t{1} << (width * 8 - 1))))
-                            integer |= ~((uint64_t{1} << (width * 8)) - 1);
-                        int64_t signed_value{};
-                        std::memcpy(&signed_value, &integer, sizeof(integer));
-                        out << signed_value;
-                    } else
-                        out << integer;
-                }
-            }
+            const auto* type = api_.field_get_type(field);
+            out << type_name(type) << ' ' << name(api_.field_get_name(field));
+            if (flags & FIELD_ATTRIBUTE_LITERAL)
+                constant(out, field, type, flags);
+            ++totals.fields;
             const auto offset = api_.field_get_offset(field);
             out << "; // ";
             if (offset == std::numeric_limits<size_t>::max())
                 out << "-1 (thread static)";
-            else
-                out << "0x" << std::hex << offset;
+            else {
+                out << "0x";
+                out.hex(offset);
+            }
             out << '\n';
         }
         return true;
     }
-    bool properties(std::ostringstream& out, Il2CppClass* klass) {
+    bool parameters(Text& out, const MethodInfo* method, uint32_t count) {
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!check_output(out))
+                return false;
+            if (i)
+                out << ", ";
+            const auto* parameter = api_.method_get_param(method, i);
+            const auto attrs =
+                parameter && api_.type_get_attrs ? api_.type_get_attrs(parameter) : 0;
+            if (byref(parameter)) {
+                const auto direction = attrs & (PARAM_ATTRIBUTE_IN | PARAM_ATTRIBUTE_OUT);
+                out << (direction == PARAM_ATTRIBUTE_OUT  ? "out "
+                        : direction == PARAM_ATTRIBUTE_IN ? "in "
+                                                          : "ref ");
+            } else {
+                if (attrs & PARAM_ATTRIBUTE_IN)
+                    out << "[In] ";
+                if (attrs & PARAM_ATTRIBUTE_OUT)
+                    out << "[Out] ";
+            }
+            out << type_name(parameter) << ' ' << name(api_.method_get_param_name(method, i));
+            if (attrs & PARAM_ATTRIBUTE_HAS_DEFAULT) {
+                out << " /* default unavailable */";
+                ++totals.unavailable_values;
+            } else if (attrs & PARAM_ATTRIBUTE_OPTIONAL)
+                out << " /* optional */";
+            if (!api_.type_get_attrs)
+                ++totals.missing_parameters;
+        }
+        return true;
+    }
+
+    bool properties(Text& out, Il2CppClass* klass) {
         void* iterator = nullptr;
         size_t count = 0;
         while (const auto* property = api_.class_get_properties(klass, &iterator)) {
@@ -545,45 +640,81 @@ class Writer {
                 error = "property iterator limit exceeded";
                 return false;
             }
-            auto* mutable_property = const_cast<PropertyInfo*>(property);
-            const auto* get = api_.property_get_get_method(mutable_property);
-            const auto* set = api_.property_get_set_method(mutable_property);
-            const Il2CppType* type = nullptr;
-            uint32_t implementation_flags{};
-            if (get)
-                type = api_.method_get_return_type(get);
-            else if (set) {
-                const auto n = api_.method_get_param_count(set);
-                if (n > kMaxParameters) {
-                    error = "invalid setter parameter count";
-                    return false;
-                }
-                if (n > 0)
-                    type = api_.method_get_param(set, n - 1);
+            ++totals.properties;
+            auto* p = const_cast<PropertyInfo*>(property);
+            auto* get = api_.property_get_get_method(p);
+            auto* set = api_.property_get_set_method(p);
+            auto label = name(api_.property_get_name(p));
+            const auto ng = get ? api_.method_get_param_count(get) : 0;
+            const auto ns = set ? api_.method_get_param_count(set) : 0;
+            if (ng > kMaxParameters || ns > kMaxParameters) {
+                error = ns > kMaxParameters ? "invalid setter parameter count"
+                                            : "invalid getter parameter count";
+                return false;
             }
-            if (!type) {
-                out << "\t// Unknown property: " << name(api_.property_get_name(mutable_property))
-                    << '\n';
+            const auto* read = get ? api_.method_get_return_type(get) : nullptr;
+            const auto* write = ns ? api_.method_get_param(set, ns - 1) : nullptr;
+            if ((!get && !set) || (get && !read) || (set && !write)) {
+                ++totals.incomplete_properties;
+                out << "\t// Unknown property: " << label << '\n';
                 continue;
             }
-            out << '\t'
-                << method_modifier(api_.method_get_flags(get ? get : set, &implementation_flags))
-                << type_name(type) << ' ' << name(api_.property_get_name(mutable_property))
-                << " { ";
+            uint32_t implementation{};
+            const auto getter = get ? api_.method_get_flags(get, &implementation) : 0;
+            const auto setter = set ? api_.method_get_flags(set, &implementation) : 0;
+            const auto access = format::property_access(get, getter, set, setter);
+            bool consistent = access.consistent;
+            if (get && set) {
+                const auto equal = [&](const Il2CppType* a, const Il2CppType* b) {
+                    if (!a || !b)
+                        return false;
+                    if (a == b)
+                        return true;
+                    auto* a_class = api_.class_from_type(a);
+                    return a_class && a_class == api_.class_from_type(b) && byref(a) == byref(b);
+                };
+                consistent &= ng == ns - 1 && equal(read, write);
+                for (uint32_t i = 0; consistent && i < ng; ++i) {
+                    if (!check_output(out))
+                        return false;
+                    consistent =
+                        equal(api_.method_get_param(get, i), api_.method_get_param(set, i));
+                }
+            }
+            if (!consistent) {
+                ++totals.incomplete_properties;
+                out << "\t// Inconsistent property: " << label << '\n';
+                continue;
+            }
+            out << '\t';
+            format::modifiers(out, access.flags);
+            const auto* type = get ? read : write;
+            if (byref(type))
+                out << "ref ";
+            out << type_name(type) << ' ' << label;
+            const auto indices = get ? ng : ns - 1;
+            if (indices) {
+                out << '[';
+                if (!parameters(out, get ? get : set, indices))
+                    return false;
+                out << ']';
+            }
+            out << " { ";
             if (get)
-                out << "get; ";
+                out << access.getter << "get; ";
             if (set)
-                out << "set; ";
+                out << access.setter << "set; ";
             out << "}\n";
         }
         return true;
     }
-    bool methods(std::ostringstream& out, Il2CppClass* klass) {
+    bool methods(Text& out, Il2CppClass* klass) {
         void* iterator = nullptr;
         std::vector<const MethodInfo*> methods;
         while (const auto* method = api_.class_get_methods(klass, &iterator)) {
-            if (methods.size() >= kMaxMembersPerClass || Clock::now() > deadline_) {
-                error = "method iterator limit/deadline exceeded";
+            if (methods.size() >= kMaxMembersPerClass || Clock::now() >= deadline_) {
+                error = methods.size() >= kMaxMembersPerClass ? "method iterator limit exceeded"
+                                                              : "dump deadline exceeded";
                 return false;
             }
             methods.push_back(method);
@@ -603,60 +734,55 @@ class Writer {
                 return false;
             const auto* method = methods[method_index];
             const auto pointer = pointers[method_index];
-            if (pointer && (maps_.executable(pointer) || api_.executable(pointer, maps_))) {
-                out << "\t// RVA: ";
-                if (pointer >= base_ && same_module(pointer))
-                    out << "0x" << std::hex << (pointer - base_);
-                else
-                    out << "unavailable";
-                out << " VA: 0x" << std::hex << pointer << '\n';
-            } else {
-                ++missing_addresses;
-                out << "\t// RVA: unavailable VA: 0x0\n";
-            }
+            const bool va =
+                pointer && (maps_.executable(pointer) || api_.executable(pointer, maps_));
+            const bool rva = va && pointer >= base_ && same_module(pointer);
+            totals.address(va, rva);
+            out << "\t// RVA: ";
+            if (rva) {
+                out << "0x";
+                out.hex(pointer - base_);
+            } else
+                out << "unavailable";
+            out << " VA: 0x";
+            out.hex(va ? pointer : 0);
+            out << '\n';
             uint32_t implementation_flags{};
-            out << '\t' << method_modifier(api_.method_get_flags(method, &implementation_flags));
+            const auto flags = api_.method_get_flags(method, &implementation_flags);
+            out << '\t';
+            format::modifiers(out, flags);
+            if (implementation_flags) {
+                out << "/* impl=0x";
+                out.hex(implementation_flags);
+                out << " */ ";
+            }
             const auto* result = api_.method_get_return_type(method);
             if (byref(result))
                 out << "ref ";
             out << type_name(result) << ' ' << name(api_.method_get_name(method)) << '(';
-            const uint32_t parameters = api_.method_get_param_count(method);
-            if (parameters > kMaxParameters) {
+            const auto parameter_count = api_.method_get_param_count(method);
+            if (parameter_count > kMaxParameters) {
                 error = "invalid parameter count";
                 return false;
             }
-            for (uint32_t i = 0; i < parameters; ++i) {
-                if (!check_output(out))
-                    return false;
-                if (i != 0)
-                    out << ", ";
-                const auto* parameter = api_.method_get_param(method, i);
-                const uint32_t attributes =
-                    parameter && api_.type_get_attrs ? api_.type_get_attrs(parameter) : 0;
-                if (byref(parameter)) {
-                    if ((attributes & PARAM_ATTRIBUTE_OUT) && !(attributes & PARAM_ATTRIBUTE_IN))
-                        out << "out ";
-                    else if ((attributes & PARAM_ATTRIBUTE_IN) &&
-                             !(attributes & PARAM_ATTRIBUTE_OUT))
-                        out << "in ";
-                    else
-                        out << "ref ";
-                } else {
-                    if (attributes & PARAM_ATTRIBUTE_IN)
-                        out << "[In] ";
-                    if (attributes & PARAM_ATTRIBUTE_OUT)
-                        out << "[Out] ";
-                }
-                out << type_name(parameter) << ' ' << name(api_.method_get_param_name(method, i));
-            }
-            out << ") { }\n";
-            ++method_count;
+            if (!parameters(out, method, parameter_count))
+                return false;
+            const bool external =
+                (flags & (METHOD_ATTRIBUTE_ABSTRACT | METHOD_ATTRIBUTE_PINVOKE_IMPL)) ||
+                (implementation_flags & METHOD_IMPL_ATTRIBUTE_INTERNAL_CALL) ||
+                (implementation_flags & METHOD_IMPL_ATTRIBUTE_CODE_TYPE_MASK) ==
+                    METHOD_IMPL_ATTRIBUTE_NATIVE ||
+                (implementation_flags & METHOD_IMPL_ATTRIBUTE_CODE_TYPE_MASK) ==
+                    METHOD_IMPL_ATTRIBUTE_RUNTIME;
+            out << (external ? ");\n" : ") { }\n");
+            ++totals.methods;
         }
         return true;
     }
     bool same_module(uintptr_t address) const {
         return api_.module_image.contains(address, 1, elf::kExecute);
     }
+    Text buffer_{kMaxClassBytes};
     Il2CppApi& api_;
     AtomicOutput& output_;
     uintptr_t base_{};
@@ -666,21 +792,33 @@ class Writer {
     std::unordered_map<const char*, std::string> names_;
     size_t name_cache_bytes_{}, type_cache_bytes_{};
     std::optional<size_t> method_offset_;
-    Clock::time_point deadline_{Clock::now() + kDumpTimeout};
+    Clock::time_point deadline_;
 };
 } // namespace
 
-bool dump_runtime(void* handle, const std::string& data_directory, const DumpOptions& options) {
+bool dump_runtime(void* handle, const std::string& data_directory, const DumpOptions& options,
+                  Outcome* outcome) {
+    if (outcome)
+        *outcome = {};
+    const auto failed = [&](const char* stage, const std::string& reason, bool timeout = false) {
+        if (outcome) {
+            outcome->state =
+                timeout || reason == "dump deadline exceeded" ? State::TimedOut : State::Failed;
+            outcome->stage = stage;
+            outcome->reason = reason;
+        }
+        return false;
+    };
     Il2CppApi api;
     std::string error;
     if (!api.load(handle, error, options.translated)) {
         LOGE("stage=resolve fatal=%s", error.c_str());
-        return false;
+        return failed("resolve", error);
     }
     xdl_info_t info{};
     if (xdl_info(handle, XDL_DI_DLINFO, &info) != 0 || !info.dli_fbase) {
         LOGE("stage=resolve fatal=missing-load-bias");
-        return false;
+        return failed("resolve", "missing-load-bias");
     }
     LOGI("module=%s load_bias=%p phdrs=%zu", info.dli_fname ? info.dli_fname : "<unknown>",
          info.dli_fbase, info.dlpi_phnum);
@@ -752,7 +890,7 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
                  "corlib_profile=%d corlib_ready=%d domain_profile=%d domain_ready=%d "
                  "thread_ready=%d",
                  corlib.has_value(), corlib_ready, domain.has_value(), domain_ready, thread_ready);
-            return false;
+            return failed("initialize", "runtime-getters-unready-or-unsupported", true);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     } while (true);
@@ -761,7 +899,7 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     while (!api.get_corlib()) {
         if (Clock::now() >= deadline) {
             LOGE("stage=initialize fatal=corlib-timeout");
-            return false;
+            return failed("initialize", "corlib-timeout", true);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
@@ -770,13 +908,13 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     auto* domain = api.domain_get();
     if (!domain) {
         LOGE("stage=initialize fatal=null-domain");
-        return false;
+        return failed("initialize", "null-domain");
     }
     auto* previous_thread = api.thread_current ? api.thread_current() : nullptr;
     auto* thread = previous_thread ? previous_thread : api.thread_attach(domain);
     if (!thread) {
         LOGE("stage=initialize fatal=thread-attach-failed");
-        return false;
+        return failed("initialize", "thread-attach-failed");
     }
     struct Attachment {
         Il2CppApi& api;
@@ -791,28 +929,28 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     std::vector<const Il2CppAssembly*> snapshot;
     if (!snapshot_assemblies(api, domain, memory, snapshot, error)) {
         LOGE("stage=enumerate fatal=%s", error.c_str());
-        return false;
+        return failed("enumerate", error);
     }
     const size_t count = snapshot.size();
     const std::string directory = data_directory + "/files";
     if (mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) {
         LOGE("stage=output fatal=mkdir-failed errno=%d", errno);
-        return false;
+        return failed("output", "mkdir-failed");
     }
     const auto filename = output_filename(options.process);
     AtomicOutput output(directory, filename);
     if (!output.good()) {
         LOGE("stage=output fatal=%s", output.error().c_str());
-        return false;
+        return failed("output", output.error());
     }
     const auto started = Clock::now();
-    Writer writer(api, output, reinterpret_cast<uintptr_t>(info.dli_fbase));
+    Writer writer(api, output, reinterpret_cast<uintptr_t>(info.dli_fbase), options.format_seconds);
     writer.calibrate_method_layout();
     if (!output.write(
             "// Zygisk-Il2CppDumper: live runtime API dump\n// Metadata and registrations are "
             "supplied by IL2CPP; no private metadata layout is assumed.\n")) {
         LOGE("stage=output fatal=%s", output.error().c_str());
-        return false;
+        return failed("output", output.error());
     }
     struct ImageSnapshot {
         const Il2CppImage* image;
@@ -824,23 +962,23 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     for (size_t i = 0; i < count; ++i) {
         if (!snapshot[i]) {
             LOGE("stage=enumerate fatal=null-assembly index=%zu", i);
-            return false;
+            return failed("enumerate", "null-assembly");
         }
         const auto* image = api.assembly_get_image(snapshot[i]);
         if (!image) {
             LOGE("stage=enumerate fatal=null-image index=%zu", i);
-            return false;
+            return failed("enumerate", "null-image");
         }
         auto image_name = writer.name(api.image_get_name(image));
         if (image_name.size() > kMaxImageNameBytes - image_name_bytes) {
             LOGE("stage=enumerate fatal=image-name-budget-exceeded");
-            return false;
+            return failed("enumerate", "image-name-budget-exceeded");
         }
         image_name_bytes += image_name.size();
         images.push_back({image, std::move(image_name)});
         if (!output.write("// Image " + std::to_string(i) + ": " + images.back().name + "\n")) {
             LOGE("stage=output fatal=%s", output.error().c_str());
-            return false;
+            return failed("output", output.error());
         }
     }
     const bool image_api = api.image_get_class && api.image_get_class_count;
@@ -863,6 +1001,8 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     LOGI("stage=dump strategy=%s assemblies=%zu", image_api ? "image-API" : "managed-reflection",
          count);
     for (const auto& entry : images) {
+        writer.image_index = static_cast<size_t>(&entry - images.data());
+        const auto previous = writer.totals.classes;
         const auto* image = entry.image;
         const auto& image_name = entry.name;
         if (image_api) {
@@ -870,7 +1010,7 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
             if (class_count > kMaxClassesPerImage) {
                 LOGE("stage=enumerate fatal=invalid-class-count count=%zu image=%s", class_count,
                      image_name.c_str());
-                return false;
+                return failed("enumerate", "invalid-class-count");
             }
             if (options.verbose)
                 LOGI("stage=image name=%s classes=%zu", image_name.c_str(), class_count);
@@ -879,23 +1019,36 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
                                        image_name)) {
                     LOGE("stage=dump fatal=%s image=%s class_index=%zu", writer.error.c_str(),
                          image_name.c_str(), index);
-                    return false;
+                    return failed("dump", writer.error);
                 }
             }
         } else if (!writer.reflection_image(image, image_name)) {
             LOGE("stage=reflection fatal=%s", writer.error.c_str());
-            return false;
+            return failed("reflection", writer.error);
         }
+        if (previous == writer.totals.classes)
+            ++writer.totals.empty_images;
     }
     // Header-only output must not replace a previous successful export.
-    if (writer.classes == 0) {
+    if (writer.totals.classes == 0) {
         LOGE("stage=output fatal=no-classes");
-        return false;
+        return failed("output", "no-classes");
+    }
+    if (!writer.error.empty()) {
+        LOGE("stage=dump fatal=%s", writer.error.c_str());
+        return failed("dump", writer.error);
+    }
+    const auto& totals = writer.totals;
+    const auto summary = totals.summary();
+    if (summary.empty() || !output.write("// Report: " + summary + "\n")) {
+        const auto reason = summary.empty() ? "summary-format-failed" : output.error();
+        LOGE("stage=output fatal=%s", reason.c_str());
+        return failed("output", reason);
     }
     const auto before_publish = Clock::now();
     if (!output.commit()) {
         LOGE("stage=output fatal=%s", output.error().c_str());
-        return false;
+        return failed("output", output.error());
     }
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
@@ -906,10 +1059,16 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
          static_cast<long long>(
              std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - before_publish)
                  .count()));
-    LOGI("stage=complete path=%s/%s classes=%zu methods=%zu bytes=%zu elapsed_ms=%lld "
-         "unavailable_addresses=%zu invalid_names=%zu",
-         directory.c_str(), filename.c_str(), writer.classes, writer.method_count, output.bytes(),
-         static_cast<long long>(elapsed), writer.missing_addresses, writer.invalid_names);
+    LOGI("stage=complete path=%s/%s %s bytes=%zu elapsed_ms=%lld "
+         "unavailable_addresses=%zu invalid_names=%zu name_cache_hits=%zu type_cache_hits=%zu",
+         directory.c_str(), filename.c_str(), summary.c_str(), output.bytes(),
+         static_cast<long long>(elapsed), totals.missing_va, totals.unreadable_names,
+         totals.name_hits, totals.type_hits);
+    if (outcome) {
+        outcome->stage = "complete";
+        outcome->state = totals.warnings() ? State::Warnings : State::Complete;
+        outcome->totals = totals;
+    }
     return true;
 }
 } // namespace dumper

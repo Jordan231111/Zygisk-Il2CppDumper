@@ -14,7 +14,7 @@ target_include_directories(xdl PUBLIC xdl/include)
 target_compile_options(xdl PRIVATE -Wall -Wextra -Wformat=2 -fvisibility=hidden)
 
 add_library(${MODULE_NAME} SHARED main.cpp hack.cpp discovery.cpp il2cpp_api.cpp il2cpp_dump.cpp
-    core/elf.cpp core/runtime_layout.cpp core/maps.cpp core/target.cpp core/output.cpp)
+    core/elf.cpp core/runtime_layout.cpp core/maps.cpp core/target.cpp core/output.cpp core/format.cpp)
 target_compile_options(${MODULE_NAME} PRIVATE -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Werror
     -fno-exceptions -fno-rtti -fvisibility=hidden -fvisibility-inlines-hidden
     -ffunction-sections -fdata-sections)
