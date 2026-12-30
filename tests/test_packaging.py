@@ -289,20 +289,63 @@ class ConfigurationTests(unittest.TestCase):
         self.selection = self.module / 'targets.txt'
         self.verbose = self.module / 'verbose'
 
-    def update(self, verbose=None, fail_logging=False):
+    def update(self, verbose=None, fail_logging=False, stub="", keep_backup=False):
         upload = self.root / 'upload'
         upload.write_bytes(b'com.example.new\n')
         # Run the actual file operations with only the Android label tools stubbed.
         shell = 'ls() { echo u:object_r:fixture:s0; }\nchcon() { return 0; }\n'
         if fail_logging:
             shell += 'chcon() { case "$2" in */.verbose-*) return 1;; esac; }\n'
+        shell += stub + '\n'
         with patch.object(targets, 'MODULE', 'module'):
             shell += targets.update_script('upload', 'test', verbose)
         result = subprocess.run([shutil.which('sh'), '-c', shell], cwd=self.root,
                                 capture_output=True, text=True, timeout=10)
         self.assertFalse(upload.exists())
-        self.assertEqual(list(self.module.glob('.*-test')), [])
+        if not keep_backup:
+            self.assertEqual(list(self.module.glob('.*-test')), [])
         return result
+
+    def test_final_publication_failure_and_interruption_restore_both_settings(self):
+        for requested in ('on', 'off'):
+            for failure in ('return 42', 'kill -TERM $$'):
+                with self.subTest(requested=requested, failure=failure):
+                    self.selection.write_bytes(b'com.previous.app\n')
+                    if requested == 'off':
+                        self.verbose.write_bytes(b'original')
+                    else:
+                        self.verbose.unlink(missing_ok=True)
+                    result = self.update(requested, stub=(
+                        'mv() { case "$3" in */targets.txt) ' + failure +
+                        ';; *) command mv "$@";; esac; }'))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('targets=unchanged verbose=unchanged', result.stderr)
+                    self.assertEqual(self.selection.read_bytes(), b'com.previous.app\n')
+                    self.assertEqual(self.verbose.exists(), requested == 'off')
+                    if requested == 'off':
+                        self.assertEqual(self.verbose.read_bytes(), b'original')
+                    self.assertEqual(self.update(requested).returncode, 0)
+                    self.assertEqual(self.selection.read_bytes(), b'com.example.new\n')
+                    self.assertEqual(self.verbose.exists(), requested == 'on')
+
+    def test_rollback_failure_reports_committed_subset_and_keeps_backup(self):
+        self.verbose.write_bytes(b'original')
+        self.selection.touch()
+        stub = ('mv() { case "$3" in */targets.txt|*/verbose) return 1;; '
+                '*) command mv "$@";; esac; }')
+        result = self.update('off', stub=stub, keep_backup=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('targets=unchanged verbose=off', result.stderr)
+        self.assertIn('rollback failed', result.stderr)
+        self.assertFalse(self.verbose.exists())
+        self.assertEqual(self.selection.read_bytes(), b'')
+        self.assertEqual((self.module / '.verbose-test').read_bytes(), b'original')
+
+    def test_failed_rename_of_logging_flag_preserves_missing_override(self):
+        result = self.update('on', stub='mv() { return 39; }')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.selection.exists())
+        self.assertFalse(self.verbose.exists())
 
     def test_directory_is_not_a_successful_replacement(self):
         self.selection.mkdir()

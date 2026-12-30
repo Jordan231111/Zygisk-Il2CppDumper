@@ -19,8 +19,42 @@ def update_script(remote, nonce, verbose):
     destinations = f'{module}/targets.txt'
     if verbose is not None:
         destinations += f' {module}/verbose'
+    option = f'{module}/.verbose-{nonce}'
     script = f'''set -e
-trap 'rm -f {remote} {staged} {module}/.verbose-{nonce}' EXIT
+change=none
+publishing=no
+finish() {{
+    rc=$?
+    trap - EXIT
+    trap '' INT TERM HUP
+    set +e
+    keep=no
+    if [ "$publishing" = yes ] && [ ! -e {staged} ]; then
+        # The rename completed, even if a signal arrived immediately after it.
+        echo 'targets=published verbose={verbose or "unchanged"}' >&2
+        rc=0
+    else
+        status=unchanged
+        if [ "$change" = on ] && [ -f {module}/verbose ]; then
+            rm -f {module}/verbose || status=on
+        elif [ "$change" = off ] && [ -f {option} ]; then
+            mv -f {option} {module}/verbose || {{ status=off; keep=yes; }}
+        fi
+        if [ "$status" != unchanged ]; then
+            echo 'verbose rollback failed' >&2
+            if [ "$keep" = yes ]; then echo 'original flag retained at {option}' >&2; fi
+        fi
+        echo "targets=unchanged verbose=$status" >&2
+        if [ "$rc" -eq 0 ]; then rc=1; fi
+    fi
+    rm -f {remote} {staged} || echo 'configuration staging cleanup failed' >&2
+    if [ "$keep" = no ]; then
+        rm -f {option} || echo 'verbose staging cleanup failed' >&2
+    fi
+    exit "$rc"
+}}
+trap finish EXIT
+trap 'exit 1' INT TERM HUP
 # mv treats a directory destination as a request to move *into* it.
 for dest in {destinations}; do
     if [ -L "$dest" ] || {{ [ -e "$dest" ] && [ ! -f "$dest" ]; }}; then
@@ -35,12 +69,21 @@ chmod 644 {staged}
 chcon "$label" {staged}
 '''
     if verbose == 'on':
-        option = f'{module}/.verbose-{nonce}'
-        script += f': > {option}\nchmod 644 {option}\nchcon "$label" {option}\nmv -f {option} {module}/verbose\n'
+        script += f'''if [ ! -f {module}/verbose ]; then
+    : > {option}
+    chmod 644 {option}
+    chcon "$label" {option}
+    change=on
+    mv -f {option} {module}/verbose
+fi
+'''
     elif verbose == 'off':
-        script += f'rm -f {module}/verbose\n'
-    # Publish the selection only after any requested logging change succeeds.
-    return script + f'mv -f {staged} {module}/targets.txt\n'
+        script += f'''if [ -f {module}/verbose ]; then
+    change=off
+    mv -f {module}/verbose {option}
+fi
+'''
+    return script + f'publishing=yes\nmv -f {staged} {module}/targets.txt\n'
 
 
 def main():
@@ -66,7 +109,13 @@ def main():
         file = pathlib.Path(directory) / 'targets.txt'
         file.write_bytes(contents)
         subprocess.run(adb + ['push', str(file), remote], check=True, timeout=30)
-    subprocess.run(adb + ['shell', command], check=True, timeout=30)
+    try:
+        subprocess.run(adb + ['shell', command], check=True, timeout=30)
+    except subprocess.CalledProcessError as error:
+        raise SystemExit('Configuration command failed. Check the device status above. '
+                         'Without a status the result is unknown. Reapply the same settings.') from error
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(f'Configuration outcome unknown. Reapply the same settings. {error}') from error
     print('Targets configured. Force-stop and relaunch the selected app to apply.')
 
 
