@@ -2,6 +2,7 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,9 +23,13 @@ class Text {
     Text& operator<<(char value) { return *this << std::string_view(&value, 1); }
     void hex(uint64_t value);
     std::string_view view() const { return text_; }
+    size_t capacity() const { return text_.capacity(); }
     explicit operator bool() const { return good_; }
-    void clear() {
-        text_.clear();
+    void clear(size_t retained_limit = std::numeric_limits<size_t>::max()) {
+        if (text_.capacity() > retained_limit)
+            std::string{}.swap(text_);
+        else
+            text_.clear();
         good_ = true;
     }
 

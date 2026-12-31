@@ -33,6 +33,8 @@ The separate legacy alias has its own outcome. A valid immutable generation rema
 
 The combined native generation is limited to 1 GiB, each JSON record to 32 MiB and each class's C# staging text to 16 MiB. Existing cache/member/deadline limits remain active. Host imports use an 8 MiB SQLite cache plus the current bounded record and database overhead. Offline exports cap aggregate file writes at 4 GiB, including their manifests, and use at most eight workers with a bounded pending queue. Sorting and filename inventories use disk-backed tables.
 
+JSON strings are copied in ordinary spans after UTF-8 validation. The record buffer is reused for small records; capacity above 64 KiB is released before the next declaration so one unusually large record does not retain a large allocation through the remaining report.
+
 ## Schema 1
 
 Machine-readable definitions are in [report-v1.schema.json](../schemas/report-v1.schema.json) and [manifest-v1.schema.json](../schemas/manifest-v1.schema.json). The streaming consumer additionally checks whole-report relationships and integrity.

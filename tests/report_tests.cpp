@@ -58,6 +58,13 @@ int main(int argc, char** argv) {
     broken.clear();
     broken.string("reset");
     CHECK(broken.good() && broken.view() == "\"reset\"");
+    Json large;
+    large.string(std::string(256 * 1024, 'x'));
+    CHECK(large.good() && large.retained_capacity() >= 256 * 1024);
+    large.clear();
+    CHECK(large.retained_capacity() <= kRetainedRecordBytes);
+    large.string("small after large");
+    CHECK(large.good() && large.view() == "\"small after large\"");
     Declaration record;
     record.kind = "field";
     record.id = "a0.t0.f0";

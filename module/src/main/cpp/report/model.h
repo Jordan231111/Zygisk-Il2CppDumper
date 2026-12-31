@@ -8,6 +8,7 @@
 namespace dumper::report {
 constexpr unsigned kSchemaVersion = 1;
 constexpr size_t kMaxRecordBytes = 32 * 1024 * 1024;
+constexpr size_t kRetainedRecordBytes = 64 * 1024;
 struct Segment {
     uint32_t kind{}, flags{};
     uint64_t offset{}, vaddr{}, file_size{}, memory_size{};
@@ -63,8 +64,9 @@ class Json {
     void optional(std::optional<uint64_t> value, bool hexadecimal = false);
     bool good() const { return valid_ && bool(text_); }
     std::string_view view() const { return text_.view(); }
+    size_t retained_capacity() const { return text_.capacity(); }
     void clear() {
-        text_.clear();
+        text_.clear(kRetainedRecordBytes);
         valid_ = true;
     }
 
