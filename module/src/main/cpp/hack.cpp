@@ -1,4 +1,5 @@
 #include "hack.h"
+#include "core/bridge_request.h"
 #include "core/maps.h"
 #include "discovery.h"
 #include "log.h"
@@ -22,15 +23,6 @@
 namespace dumper {
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr uint32_t kBridgeMagic = 0x494c3244;
-struct BridgeRequest {
-    uint32_t magic;
-    const char* directory;
-    const char* process;
-    uint32_t timeout;
-    uint32_t verbose;
-};
-
 const char* architecture() {
 #if defined(__aarch64__)
     return "arm64-v8a";
@@ -233,9 +225,13 @@ bool run_bridge(const WorkerContext& context) {
         LOGW("stage=native-bridge reason=trampoline-unavailable");
         return false;
     }
-    BridgeRequest request{kBridgeMagic, context.data_directory.c_str(),
-                          context.options.process.c_str(), context.options.timeout_seconds,
-                          context.options.verbose};
+    BridgeRequest request{kBridgeMagic,
+                          sizeof(BridgeRequest),
+                          context.data_directory.c_str(),
+                          context.options.process.c_str(),
+                          context.options.timeout_seconds,
+                          (context.options.verbose ? kBridgeVerbose : 0U) |
+                              (context.options.structured ? kBridgeStructured : 0U)};
     if (init(context.vm, &request) != JNI_VERSION_1_6) {
         LOGW("stage=native-bridge reason=JNI-OnLoad-failed");
         return false;
@@ -284,9 +280,24 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     if (!reserved)
         return JNI_VERSION_1_6;
     Memory memory;
-    const auto request = memory.read<BridgeRequest>(reinterpret_cast<uintptr_t>(reserved));
-    if (!request || request->magic != kBridgeMagic || !request->directory || !request->process ||
-        request->timeout == 0 || request->timeout > 600 || request->verbose > 1)
+    const auto address = reinterpret_cast<uintptr_t>(reserved);
+    const auto magic = memory.read<uint32_t>(address);
+    if (!magic)
+        return JNI_ERR;
+    std::optional<BridgeRequest> request;
+    if (*magic == kBridgeMagic)
+        request = memory.read<BridgeRequest>(address);
+    else if (*magic == kLegacyBridgeMagic) {
+        const auto legacy = memory.read<LegacyBridgeRequest>(address);
+        if (!legacy || legacy->verbose > 1)
+            return JNI_ERR;
+        request = BridgeRequest{kBridgeMagic,      sizeof(BridgeRequest),
+                                legacy->directory, legacy->process,
+                                legacy->timeout,   legacy->verbose ? kBridgeVerbose : 0U};
+    }
+    if (!request || request->bytes != sizeof(BridgeRequest) || !request->directory ||
+        !request->process || request->timeout == 0 || request->timeout > 600 ||
+        (request->flags & ~(kBridgeVerbose | kBridgeStructured)))
         return JNI_ERR;
     auto maps = Maps::read_self();
     const auto directory =
@@ -299,7 +310,8 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     context->data_directory = *directory;
     context->options.process = *process;
     context->options.timeout_seconds = request->timeout;
-    context->options.verbose = request->verbose != 0;
+    context->options.verbose = (request->flags & kBridgeVerbose) != 0;
+    context->options.structured = (request->flags & kBridgeStructured) != 0;
     context->options.translated = true;
     return start_worker(std::move(context)) ? JNI_VERSION_1_6 : JNI_ERR;
 }

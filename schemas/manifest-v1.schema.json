@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Native immutable report manifest schema 1",
+  "type": "object",
+  "required": ["schema", "status", "records", "counts", "files"],
+  "properties": {
+    "schema": {"const": 1},
+    "status": {"enum": ["complete", "complete-with-warnings"]},
+    "records": {"type": "integer", "minimum": 2},
+    "collection_ms": {"type": ["integer", "null"], "minimum": 0},
+    "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "files": {
+      "type": "object",
+      "required": ["dump.cs", "declarations.jsonl", "diagnostics.json"],
+      "additionalProperties": false,
+      "properties": {
+        "dump.cs": {"$ref": "#/$defs/file"},
+        "declarations.jsonl": {"$ref": "#/$defs/file"},
+        "diagnostics.json": {"$ref": "#/$defs/file"}
+      }
+    }
+  },
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": ["bytes", "sha256"],
+      "properties": {
+        "bytes": {"type": "integer", "minimum": 0, "maximum": 1073741824},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

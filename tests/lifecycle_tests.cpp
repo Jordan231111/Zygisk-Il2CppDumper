@@ -1,6 +1,7 @@
 // Synthetic callback and ownership checks. No provider, payload or application.
 // API 2's argument aggregate has a deleted default constructor. Compile this
 // fixture only as C++17 to initialize its public references without ABI casts.
+#include "core/bridge_request.h"
 #include "hack.h"
 #include "zygisk.hpp"
 #include <cerrno>
@@ -152,6 +153,21 @@ int main() {
     CHECK(queued->options.translated && queued->options.verbose && queued->options.process == app &&
           queued->data_directory == directory && queued->options.timeout_seconds == 1);
     queued.reset();
+    dumper::BridgeRequest v2{dumper::kBridgeMagic,
+                             sizeof(dumper::BridgeRequest),
+                             directory.c_str(),
+                             app,
+                             1,
+                             dumper::kBridgeStructured | dumper::kBridgeVerbose};
+    CHECK(JNI_OnLoad(nullptr, &v2) == JNI_VERSION_1_6 && queued && queued->options.structured &&
+          queued->options.verbose && queued->options.translated);
+    queued.reset();
+    v2.bytes = 0;
+    CHECK(JNI_OnLoad(nullptr, &v2) == JNI_ERR && !queued);
+    v2.bytes = sizeof(v2);
+    v2.flags = 4;
+    CHECK(JNI_OnLoad(nullptr, &v2) == JNI_ERR && !queued);
+
     std::string content;
     std::ifstream(directory + "/files/dump.cs") >> content;
     CHECK(content == "previous");

@@ -65,6 +65,14 @@ class DumperModule final : public zygisk::ModuleBase {
             unload();
             return;
         }
+        bool structured{};
+        const int report_error =
+            dumper::read_flag(module_directory.value, "structured", structured);
+        if (report_error) {
+            LOGE("stage=config reason=report-selection-unavailable errno=%d", report_error);
+            unload();
+            return;
+        }
         if (!args->app_data_dir) {
             LOGE("stage=target fatal=null-app-data-directory process=%s", process.get());
             unload();
@@ -79,6 +87,7 @@ class DumperModule final : public zygisk::ModuleBase {
         context_ = std::make_unique<dumper::WorkerContext>();
         context_->data_directory = directory.get();
         context_->options.process = process.get();
+        context_->options.structured = structured;
         context_->options.verbose = faccessat(module_directory.value, "verbose", F_OK, 0) == 0;
         if (env_->GetJavaVM(&context_->vm) != JNI_OK)
             context_->vm = nullptr;

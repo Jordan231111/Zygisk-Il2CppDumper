@@ -11,6 +11,18 @@
 int exercise_runtime(int argc, char** argv, bool translated) {
     if (argc < 3)
         return 2;
+    bool structured = false, use_loader = true, keep = false;
+    for (int i = 3; i < argc; ++i) {
+        const std::string flag = argv[i];
+        if (flag == "--structured")
+            structured = true;
+        else if (flag == "--maps")
+            use_loader = false;
+        else if (flag == "--keep")
+            keep = true;
+        else
+            return 2;
+    }
     void* library = dlopen(argv[1], RTLD_NOW);
     if (!library) {
         std::cerr << dlerror() << '\n';
@@ -23,10 +35,10 @@ int exercise_runtime(int argc, char** argv, bool translated) {
     if (!configure || !attached || !method_address)
         return 2;
     const int mode = std::stoi(argv[2]);
-    if (mode < 0 || mode > 34 || mode == 1)
+    if (mode < 0 || mode > 35 || mode == 1 || (mode == 35 && !structured))
         return 2;
     configure(mode);
-    void* handle = dumper::discover_il2cpp(true, argc < 4, translated);
+    void* handle = dumper::discover_il2cpp(true, use_loader, translated);
     if (!handle) {
         std::cerr << "discovery failed\n";
         return 1;
@@ -38,27 +50,48 @@ int exercise_runtime(int argc, char** argv, bool translated) {
     if (mode == 23)
         process += ":" + std::string(84, '/');
     auto destination = root / "files" / dumper::output_filename(process);
+    const auto previous_path = mode == 35 ? destination / "previous.cs" : destination;
+    if (mode == 35)
+        std::filesystem::create_directory(destination);
     {
-        std::ofstream previous(destination);
+        std::ofstream previous(previous_path);
         previous << "previous";
     }
     dumper::Outcome outcome;
     const bool result = dumper::dump_runtime(
         handle, root.string(),
-        dumper::DumpOptions{1, false, process, translated, mode == 20 ? 0U : 300U}, &outcome);
-    std::ifstream input(destination);
+        dumper::DumpOptions{1, false, process, translated, mode == 20 ? 0U : 300U, structured},
+        &outcome);
+    std::ifstream input(previous_path);
     const std::string text(std::istreambuf_iterator<char>(input), {});
     using dumper::State;
     const auto& t = outcome.totals;
-    bool valid =
-        attached() == 0 && std::distance(std::filesystem::directory_iterator(root / "files"),
-                                         std::filesystem::directory_iterator{}) == 1;
+    const bool has_reports = std::filesystem::is_directory(root / "files/reports");
+    bool valid = attached() == 0 &&
+                 std::distance(std::filesystem::directory_iterator(root / "files"),
+                               std::filesystem::directory_iterator{}) == (has_reports ? 2 : 1);
+    valid &= !has_reports || structured;
+    valid &= outcome.legacy_published == result;
+    if (has_reports) {
+        size_t generations = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(root / "files/reports")) {
+            valid &= entry.path().filename().string().starts_with("run-") &&
+                     std::filesystem::is_regular_file(entry.path() / "manifest.json");
+            ++generations;
+        }
+        valid &= generations == size_t(result || mode == 35);
+    }
     if (result)
         valid &= outcome.stage == "complete" && t.classes == 2 && t.methods == 3 &&
                  text.ends_with("// Report: " + t.summary() + "\n");
     if (result)
         valid &= text.find(mode == 14 ? "// Type ID: 1.0" : "// Type ID: 0.0") != std::string::npos;
-    if (mode == 17 || mode == 18) {
+    if (mode == 35) {
+        valid &= !result && text == "previous" && outcome.state == State::Failed &&
+                 outcome.stage == "output" && outcome.reason.starts_with("publish output:") &&
+                 !outcome.report_directory.empty() &&
+                 std::filesystem::is_regular_file(outcome.report_directory + "/manifest.json");
+    } else if (mode == 17 || mode == 18) {
         valid &= result && outcome.state == State::Warnings && t.incomplete_owners > 0 &&
                  text.find("class <unknown>.Player") != std::string::npos;
     } else if (mode == 19) {
@@ -220,7 +253,14 @@ int exercise_runtime(int argc, char** argv, bool translated) {
     if (!valid)
         std::cerr << "mode=" << mode << " stage=" << outcome.stage << " reason=" << outcome.reason
                   << " " << t.summary() << '\n';
-    std::filesystem::remove_all(root);
+    if (structured && result) {
+        valid &= !outcome.report_directory.empty() &&
+                 std::filesystem::is_regular_file(outcome.report_directory + "/manifest.json");
+    }
+    if (keep)
+        std::cout << "OUTPUT_ROOT=" << root.string() << '\n';
+    else
+        std::filesystem::remove_all(root);
     xdl_close(handle);
     dlclose(library);
     std::cout << (valid ? "runtime test passed" : "runtime test FAILED") << '\n';

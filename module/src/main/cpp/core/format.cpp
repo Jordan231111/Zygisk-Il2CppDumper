@@ -58,6 +58,16 @@ void Text::hex(uint64_t value) {
         *this << std::string_view(buffer, static_cast<size_t>(result.ptr - buffer));
 }
 
+bool valid_utf8(std::string_view text) {
+    while (!text.empty()) {
+        const auto length = sequence(text);
+        if (!length)
+            return false;
+        text.remove_prefix(length);
+    }
+    return true;
+}
+
 bool escape_name(std::string& text) {
     std::string escaped;
     const bool reserved = text == "<unknown>" || text == "<invalid-name>" || text == "<type-limit>";

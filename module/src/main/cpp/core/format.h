@@ -35,6 +35,7 @@ class Text {
 };
 
 bool escape_name(std::string& text);
+bool valid_utf8(std::string_view text);
 std::string quoted(std::u16string_view value, char delimiter);
 std::string number(std::string_view type, const std::array<std::byte, 8>& bytes);
 std::string_view access(uint32_t flags, bool method);

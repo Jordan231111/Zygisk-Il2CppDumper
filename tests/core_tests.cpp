@@ -171,6 +171,21 @@ int main(int argc, char** argv) {
     {
         const int directory = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         CHECK(directory >= 0);
+        bool flag = true;
+        CHECK(read_flag(-1, "structured", flag) == EBADF && !flag);
+        CHECK(read_flag(directory, "structured", flag) == 0 && !flag);
+        const auto setting = root / "structured";
+        std::ofstream(setting).close();
+        CHECK(read_flag(directory, "structured", flag) == 0 && flag);
+        std::ofstream(setting) << "invalid";
+        CHECK(read_flag(directory, "structured", flag) == EINVAL && !flag);
+        CHECK(std::filesystem::remove(setting));
+        std::filesystem::create_directory(setting);
+        CHECK(read_flag(directory, "structured", flag) == EINVAL && !flag);
+        CHECK(std::filesystem::remove(setting));
+        std::filesystem::create_symlink(root / "missing", setting);
+        CHECK(read_flag(directory, "structured", flag) == EINVAL && !flag);
+        CHECK(std::filesystem::remove(setting));
         constexpr std::string_view fallback = "com.example.default";
         std::string selection = "com.example.stale";
         CHECK(read_targets(-1, fallback, selection) == EBADF && selection.empty());

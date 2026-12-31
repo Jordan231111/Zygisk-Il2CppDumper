@@ -17,12 +17,15 @@ extern "C" JNIEXPORT jint JNICALL Java_org_example_declarationfixture_Fixture_ex
     env->ReleaseStringUTFChars(directory, path);
     if (status != 0)
         return -1;
-    char test[] = "fixture", library[] = "libil2cpp.so";
+    char test[] = "fixture", library[] = "libil2cpp.so", structured[] = "--structured";
     for (int mode : {0, 6, 9, 10, 22}) {
         auto id = std::to_string(mode);
         char* args[]{test, library, id.data(), nullptr};
         if (exercise_runtime(3, args, guest == JNI_TRUE) != 0)
             return mode + 1;
+        char* report_args[]{test, library, id.data(), structured, nullptr};
+        if (exercise_runtime(4, report_args, guest == JNI_TRUE) != 0)
+            return mode + 101;
     }
     return 0;
 }

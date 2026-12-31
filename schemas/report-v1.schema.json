@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Jordan231111/Zygisk-Il2CppDumper/schemas/report-v1.schema.json",
+  "title": "Declaration report schema 1: one JSON Lines record",
+  "description": "The streaming consumer additionally validates order, identities, relationships, budgets, exact counts and bundle integrity.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["kind", "schema", "pointer_bits", "name_encoding"],
+      "properties": {
+        "kind": {"const": "report"},
+        "schema": {"const": 1},
+        "pointer_bits": {"enum": [32, 64]},
+        "name_encoding": {"const": "byte-escaped-v1"}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["kind", "status", "counts"],
+      "properties": {
+        "kind": {"const": "end"},
+        "status": {"enum": ["complete", "complete-with-warnings"]},
+        "counts": {"$ref": "#/$defs/counts"}
+      }
+    },
+    {"$ref": "#/$defs/declaration"}
+  ],
+  "$defs": {
+    "address": {"type": ["string", "null"], "pattern": "^0x[0-9a-f]{1,16}$"},
+    "flags": {"type": ["integer", "null"], "minimum": 0, "maximum": 4294967295},
+    "counts": {
+      "type": "object",
+      "required": ["classes", "fields", "properties", "methods"],
+      "additionalProperties": {"type": "integer", "minimum": 0}
+    },
+    "parameter": {
+      "type": "object",
+      "required": ["name", "type"],
+      "properties": {
+        "name": {"type": "string"},
+        "type": {"type": "string"},
+        "byref": {"type": ["boolean", "null"]},
+        "flags": {"$ref": "#/$defs/flags"},
+        "default_state": {"enum": ["unknown", "unavailable", "not-applicable"]}
+      }
+    },
+    "value": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": {"enum": ["available", "null", "unavailable", "unsupported", "not-applicable", "redacted"]},
+        "type": {"type": "string"},
+        "literal": {"type": "string"},
+        "data": {"type": "string", "pattern": "^(?:[0-9a-f]{2})*$"},
+        "encoding": {"enum": ["", "little-endian", "utf16le"]}
+      }
+    },
+    "segment": {
+      "type": "object",
+      "required": ["kind", "flags", "offset", "vaddr", "file_size", "memory_size"],
+      "properties": {
+        "kind": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "flags": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "offset": {"type": "string", "pattern": "^0x[0-9a-f]{1,16}$"},
+        "vaddr": {"type": "string", "pattern": "^0x[0-9a-f]{1,16}$"},
+        "file_size": {"type": "string", "pattern": "^0x[0-9a-f]{1,16}$"},
+        "memory_size": {"type": "string", "pattern": "^0x[0-9a-f]{1,16}$"}
+      }
+    },
+    "declaration": {
+      "type": "object",
+      "required": ["kind", "id", "owner", "key", "owner_key", "name", "type", "csharp", "value"],
+      "properties": {
+        "kind": {"enum": ["assembly", "type", "field", "property", "method", "module", "evidence", "event"]},
+        "id": {"type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[^\u0000]*$"},
+        "owner": {"type": "string", "maxLength": 512},
+        "key": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "owner_key": {"type": "string", "pattern": "^(?:[0-9a-f]{64})?$"},
+        "name": {"type": "string"},
+        "type": {"type": "string"},
+        "csharp": {"type": "string"},
+        "namespace": {"type": "string"},
+        "raw_name": {"type": "string"},
+        "declaring_type": {"type": "string"},
+        "declaring_names": {"type": "array", "maxItems": 32, "items": {"type": "string"}},
+        "name_state": {"enum": ["available", "missing", "unreadable"]},
+        "type_state": {"enum": ["available", "unavailable", "not-applicable"]},
+        "flags": {"$ref": "#/$defs/flags"},
+        "declaration_flags": {"$ref": "#/$defs/flags"},
+        "implementation_flags": {"$ref": "#/$defs/flags"},
+        "getter_flags": {"$ref": "#/$defs/flags"},
+        "setter_flags": {"$ref": "#/$defs/flags"},
+        "token": {"$ref": "#/$defs/flags"},
+        "parameter_count": {"type": ["integer", "null"], "minimum": 0, "maximum": 4096},
+        "parameters": {"type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/parameter"}},
+        "value": {"$ref": "#/$defs/value"},
+        "offset": {"$ref": "#/$defs/address"},
+        "va": {"$ref": "#/$defs/address"},
+        "rva": {"$ref": "#/$defs/address"},
+        "file_offset": {"$ref": "#/$defs/address"},
+        "load_bias": {"$ref": "#/$defs/address"},
+        "machine": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "segments": {"type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/segment"}}
+      },
+      "allOf": [{
+        "if": {"properties": {"kind": {"const": "module"}}},
+        "then": {"required": ["machine", "segments"]}
+      }]
+    }
+  }
+}

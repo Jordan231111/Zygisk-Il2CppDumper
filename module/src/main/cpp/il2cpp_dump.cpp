@@ -6,6 +6,8 @@
 #include "il2cpp-tabledefs.h"
 #include "il2cpp_api.h"
 #include "log.h"
+#include "report/bundle.h"
+#include "report/render.h"
 #include "xdl.h"
 
 #include <algorithm>
@@ -66,8 +68,10 @@ bool snapshot_assemblies(Il2CppApi& api, const Il2CppDomain* domain, const Memor
 using format::Text;
 class Writer {
   public:
-    Writer(Il2CppApi& api, AtomicOutput& output, uintptr_t base, unsigned format_seconds)
-        : api_(api), output_(output), base_(base), maps_(Maps::read_self()),
+    Writer(Il2CppApi& api, AtomicOutput& output, uintptr_t base, unsigned format_seconds,
+           report::Bundle* bundle = nullptr)
+        : api_(api), output_(output), base_(base), maps_(Maps::read_self()), bundle_(bundle),
+          structured_(bundle != nullptr),
           deadline_(Clock::now() +
                     std::min(std::chrono::seconds(format_seconds),
                              std::chrono::duration_cast<std::chrono::seconds>(kDumpTimeout))) {}
@@ -75,6 +79,41 @@ class Writer {
     format::Totals totals;
     std::string calibration_reason;
     size_t image_index{};
+
+    bool write(std::string_view text) {
+        if (!output_.write(text)) {
+            error = output_.error();
+            return false;
+        }
+        if (bundle_ && !bundle_->csharp(text)) {
+            error = bundle_->error();
+            return false;
+        }
+        return true;
+    }
+
+    bool emit_member(report::Declaration& record, size_t index, const Text& text, size_t start) {
+        if (!bundle_)
+            return true;
+        if (!check_output(text))
+            return false;
+        const auto id = type_id_ + "." + std::string(record.kind) + "." + std::to_string(index);
+        record.id = id;
+        record.owner = type_id_;
+        record.owner_key = type_key_;
+        record.csharp = text.view().substr(start);
+        report::Identity identity(type_key_, record.kind, record.name);
+        for (const auto& parameter : record.parameters) {
+            identity.add(parameter.type);
+            identity.add(parameter.byref ? (*parameter.byref ? "ref" : "value") : "unknown");
+        }
+        record.key = identity.key();
+        if (!bundle_->declaration(record)) {
+            error = bundle_->error();
+            return false;
+        }
+        return true;
+    }
 
     bool readable_handle(const void* pointer) {
         if (!pointer)
@@ -92,8 +131,12 @@ class Writer {
         return false;
     }
 
-    std::string name(const char* pointer) {
+    std::string name(const char* pointer, std::string_view* state = nullptr) {
+        if (state)
+            *state = "available";
         if (!pointer) {
+            if (state)
+                *state = "missing";
             ++totals.missing_names;
             return "<unknown>";
         }
@@ -103,6 +146,8 @@ class Writer {
         }
         auto result = memory_.string(reinterpret_cast<uintptr_t>(pointer), maps_, kMaxNameBytes);
         if (!result) {
+            if (state)
+                *state = "unreadable";
             ++totals.unreadable_names;
             return "<invalid-name>";
         }
@@ -116,10 +161,14 @@ class Writer {
     }
 
     std::string qualified(Il2CppClass* klass, bool include_namespace,
-                          std::string* declared_space = nullptr) {
+                          std::string* declared_space = nullptr, std::string* raw_name = nullptr,
+                          std::string* declaring = nullptr, std::string_view* name_state = nullptr,
+                          std::vector<std::string>* declaring_names = nullptr) {
         if (!readable_handle(klass))
             return "<unknown>";
-        auto result = name(api_.class_get_name(klass));
+        auto result = name(api_.class_get_name(klass), name_state);
+        if (raw_name)
+            *raw_name = result;
         if (result.find('`') != std::string::npos)
             ++totals.incomplete_generics;
         // Preserve metadata arity, even when no concrete arguments are available.
@@ -142,12 +191,20 @@ class Writer {
             owners[depth++] = klass;
             klass = owner;
             auto outer = name(api_.class_get_name(owner));
+            if (declaring_names)
+                declaring_names->insert(declaring_names->begin(), outer);
             if (outer.find('`') != std::string::npos)
                 ++totals.incomplete_generics;
+            if (declaring)
+                *declaring = outer + (declaring->empty() ? "" : "." + *declaring);
             result = outer + "." + result;
         }
-        if (declared_space)
+        if (declared_space) {
             *declared_space = name(api_.class_get_namespace(klass));
+            if (declaring && !declaring->empty() && !declared_space->empty() &&
+                *declared_space != "<unknown>")
+                *declaring = *declared_space + "." + *declaring;
+        }
         if (include_namespace) {
             const auto space = name(api_.class_get_namespace(klass));
             if (!space.empty() && space != "<unknown>")
@@ -156,12 +213,16 @@ class Writer {
         return result;
     }
 
-    std::string_view type_name(const Il2CppType* type) {
+    std::string_view type_name(const Il2CppType* type, std::string_view* state = nullptr) {
+        if (state)
+            *state = "unavailable";
         if (!type) {
             ++totals.missing_types;
             return "<unknown>";
         }
         if (auto it = type_names_.find(type); it != type_names_.end()) {
+            if (state)
+                *state = "available";
             ++totals.type_hits;
             return it->second;
         }
@@ -175,6 +236,8 @@ class Writer {
             return "<unknown>";
         }
         auto result = qualified(klass, true);
+        if (state)
+            *state = "available";
         if (!result.empty() && result.back() == '&' && byref(type))
             result.pop_back();
         if (type_names_.size() >= 1000000 ||
@@ -186,14 +249,16 @@ class Writer {
         return type_names_.emplace(type, std::move(result)).first->second;
     }
 
-    bool byref(const Il2CppType* type) {
+    bool byref(const Il2CppType* type) { return reference(type).value_or(false); }
+
+    std::optional<bool> reference(const Il2CppType* type) {
         if (!readable_handle(type))
-            return false;
+            return std::optional<bool>{};
         if (api_.type_is_byref)
             return api_.type_is_byref(type);
         const auto incomplete = [&] {
             ++totals.missing_parameters;
-            return false;
+            return std::optional<bool>{};
         };
         if (api_.type_get_object && api_.object_get_class && api_.class_get_method_from_name &&
             api_.runtime_invoke && api_.object_unbox) {
@@ -211,7 +276,7 @@ class Writer {
                 memory_.read<uint8_t>(reinterpret_cast<uintptr_t>(api_.object_unbox(boxed)));
             if (!result || *result > 1)
                 return incomplete();
-            return *result == 1;
+            return std::optional<bool>(*result == 1);
         }
         return incomplete();
     }
@@ -333,13 +398,35 @@ class Writer {
         }
         auto& out = buffer_;
         out.clear();
-        std::string space;
-        const auto label = qualified(klass, false, &space);
+        std::string space, raw_name, declaring;
+        report::Declaration type_record;
+        const auto label = qualified(klass, false, &space, bundle_ ? &raw_name : nullptr,
+                                     bundle_ ? &declaring : nullptr, &type_record.name_state,
+                                     bundle_ ? &type_record.declaring_names : nullptr);
+        type_record.kind = "type";
+        type_record.name = label;
+        type_record.raw_name = raw_name;
+        type_record.declaring = declaring;
+        type_record.space = space;
         out << "\n// Type ID: " << std::to_string(image_index) << "."
             << std::to_string(totals.classes) << "\n// Dll : " << image
             << "\n// Namespace: " << space << '\n';
         const auto flags = static_cast<uint32_t>(api_.class_get_flags(klass));
         const bool value_type = api_.class_is_valuetype(klass), is_enum = api_.class_is_enum(klass);
+        type_record.flags = flags;
+        type_record.has_flags = true;
+        if (bundle_) {
+            if (api_.class_get_type_token)
+                type_record.token = api_.class_get_type_token(klass);
+            if (api_.class_is_generic)
+                type_record.is_generic = api_.class_is_generic(klass);
+            if (api_.class_is_inflated)
+                type_record.is_inflated = api_.class_is_inflated(klass);
+        }
+        type_record.category = (flags & TYPE_ATTRIBUTE_INTERFACE) ? "interface"
+                               : is_enum                          ? "enum"
+                               : value_type                       ? "struct"
+                                                                  : "class";
         if (flags & TYPE_ATTRIBUTE_SERIALIZABLE)
             out << "[Serializable]\n";
         switch (flags & TYPE_ATTRIBUTE_VISIBILITY_MASK) {
@@ -376,9 +463,10 @@ class Writer {
         if (is_enum) {
             const auto* underlying =
                 api_.class_enum_basetype ? api_.class_enum_basetype(klass) : nullptr;
-            if (underlying)
-                out << " : " << type_name(underlying);
-            else {
+            if (underlying) {
+                type_record.underlying = type_name(underlying);
+                out << " : " << type_record.underlying;
+            } else {
                 out << " /* underlying type unavailable */";
                 ++totals.missing_types;
             }
@@ -389,6 +477,7 @@ class Writer {
             if (!readable_handle(parent))
                 return false;
             const auto parent_name = type_name(api_.class_get_type(parent));
+            type_record.parent = parent_name;
             if (parent_name != "System.Object" && parent_name != "Object") {
                 out << " : " << parent_name;
                 parent_written = true;
@@ -403,8 +492,32 @@ class Writer {
                 error = "interface iterator limit exceeded";
                 return false;
             }
-            out << (parent_written ? ", " : " : ") << type_name(api_.class_get_type(interface));
+            const auto interface_name = type_name(api_.class_get_type(interface));
+            out << (parent_written ? ", " : " : ") << interface_name;
+            if (bundle_)
+                type_record.interfaces.push_back(interface_name);
             parent_written = true;
+        }
+        if (bundle_) {
+            type_id_ = "t" + std::to_string(totals.classes);
+            type_record.id = type_id_;
+            const auto assembly_id = "a" + std::to_string(image_index);
+            const auto assembly_key = report::Identity("", "assembly", image).key();
+            type_record.owner = assembly_id;
+            type_record.owner_key = assembly_key;
+            report::Identity identity(assembly_key, "type", raw_name);
+            identity.add(space);
+            identity.add(declaring);
+            for (const auto& owner_name : type_record.declaring_names)
+                identity.add(owner_name);
+            type_key_ = identity.key();
+            type_record.key = type_key_;
+            type_record.csharp = out.view();
+            if (!check_output(out) || !bundle_->declaration(type_record)) {
+                if (error.empty())
+                    error = bundle_->error();
+                return false;
+            }
         }
         out << "\n{\n\t// Fields\n";
         if (!fields(out, klass))
@@ -418,10 +531,8 @@ class Writer {
         out << "}\n";
         if (!check_output(out))
             return false;
-        if (!output_.write(out.view())) {
-            error = output_.error();
+        if (!write(out.view()))
             return false;
-        }
         ++totals.classes;
         return true;
     }
@@ -545,10 +656,22 @@ class Writer {
         return error.empty();
     }
 
-    void constant(Text& out, FieldInfo* field, const Il2CppType* type, uint32_t flags) {
+    report::Value constant(FieldInfo* field, const Il2CppType* type, uint32_t flags) {
+        report::Value result;
         auto unavailable = [&](std::string_view reason) {
-            out << " /* value " << reason << " */";
+            result.state = reason;
             ++totals.unavailable_values;
+            return result;
+        };
+        const auto encoded = [&](const void* bytes, size_t size) {
+            if (!structured_)
+                return;
+            constexpr char hex[] = "0123456789abcdef";
+            const auto* data = static_cast<const unsigned char*>(bytes);
+            for (size_t i = 0; i < size; ++i) {
+                result.data += hex[data[i] >> 4];
+                result.data += hex[data[i] & 15];
+            }
         };
         if (!type || !api_.field_static_get_value || !(flags & FIELD_ATTRIBUTE_STATIC))
             return unavailable("unavailable");
@@ -563,6 +686,7 @@ class Writer {
         if (!type)
             return unavailable("unavailable");
         const auto label = type_name(type);
+        result.type = label;
         constexpr std::array<std::string_view, 13> types{
             "System.SByte",  "System.Byte",   "System.Int16",  "System.UInt16", "System.Int32",
             "System.UInt32", "System.Int64",  "System.UInt64", "System.Char",   "System.Boolean",
@@ -585,8 +709,9 @@ class Writer {
             Il2CppString* value = nullptr;
             api_.field_static_get_value(field, &value);
             if (!value) {
-                out << " = null";
-                return;
+                result.state = "null";
+                result.literal = "null";
+                return result;
             }
             if (!api_.string_length || !api_.string_chars)
                 return unavailable("unavailable");
@@ -597,15 +722,24 @@ class Writer {
             if (length && !memory_.read(reinterpret_cast<uintptr_t>(api_.string_chars(value)),
                                         units.data(), units.size() * sizeof(char16_t)))
                 return unavailable("unreadable");
-            out << " = " << format::quoted(units, '"');
-            return;
+            result.state = "available";
+            result.literal = format::quoted(units, '"');
+            result.encoding = "utf16le";
+            encoded(units.data(), units.size() * sizeof(char16_t));
+            return result;
         }
         alignas(uint64_t) std::array<std::byte, 8> bytes{};
         api_.field_static_get_value(field, bytes.data());
         const auto literal = format::number(label, bytes);
         if (literal.empty())
             return unavailable("invalid");
-        out << " = " << literal;
+        result.state = "available";
+        result.literal = literal;
+        result.encoding = "little-endian";
+        const auto position = std::find(types.begin(), types.end(), label) - types.begin();
+        constexpr size_t widths[]{1, 1, 2, 2, 4, 4, 8, 8, 2, 1, 4, 8};
+        encoded(bytes.data(), widths[position]);
+        return result;
     }
 
     bool fields(Text& out, Il2CppClass* klass) {
@@ -618,62 +752,50 @@ class Writer {
                 error = "field iterator limit exceeded";
                 return false;
             }
-            const auto flags = static_cast<uint32_t>(api_.field_get_flags(field));
-            out << '\t' << format::access(flags, false);
-            if (flags & FIELD_ATTRIBUTE_LITERAL)
-                out << "const ";
-            else {
-                if (flags & FIELD_ATTRIBUTE_STATIC)
-                    out << "static ";
-                if (flags & FIELD_ATTRIBUTE_INIT_ONLY)
-                    out << "readonly ";
-            }
+            const auto start = out.view().size();
+            report::Declaration record;
+            record.kind = "field";
+            record.flags = static_cast<uint32_t>(api_.field_get_flags(field));
+            record.has_flags = true;
             const auto* type = api_.field_get_type(field);
-            out << type_name(type) << ' ' << name(api_.field_get_name(field));
-            if (flags & FIELD_ATTRIBUTE_LITERAL)
-                constant(out, field, type, flags);
-            ++totals.fields;
+            record.type = type_name(type, &record.type_state);
+            const auto label = name(api_.field_get_name(field), &record.name_state);
+            record.name = label;
+            if (record.flags & FIELD_ATTRIBUTE_LITERAL)
+                record.value = constant(field, type, record.flags);
             const auto offset = api_.field_get_offset(field);
-            out << "; // ";
-            if (offset == std::numeric_limits<size_t>::max())
-                out << "-1 (thread static)";
-            else {
-                out << "0x";
-                out.hex(offset);
-            }
-            out << '\n';
+            if (offset != std::numeric_limits<size_t>::max())
+                record.offset = offset;
+            report::field_text(out, record);
+            if (!emit_member(record, count - 1, out, start))
+                return false;
+            ++totals.fields;
         }
         return true;
     }
-    bool parameters(Text& out, const MethodInfo* method, uint32_t count) {
+    bool parameters(Text& out, const MethodInfo* method, uint32_t count,
+                    std::vector<report::Parameter>* collected = nullptr) {
         for (uint32_t i = 0; i < count; ++i) {
             if (!check_output(out))
                 return false;
             if (i)
                 out << ", ";
             const auto* parameter = api_.method_get_param(method, i);
-            const auto attrs = readable_handle(parameter) && api_.type_get_attrs
-                                   ? api_.type_get_attrs(parameter)
-                                   : 0;
-            if (byref(parameter)) {
-                const auto direction = attrs & (PARAM_ATTRIBUTE_IN | PARAM_ATTRIBUTE_OUT);
-                out << (direction == PARAM_ATTRIBUTE_OUT  ? "out "
-                        : direction == PARAM_ATTRIBUTE_IN ? "in "
-                                                          : "ref ");
-            } else {
-                if (attrs & PARAM_ATTRIBUTE_IN)
-                    out << "[In] ";
-                if (attrs & PARAM_ATTRIBUTE_OUT)
-                    out << "[Out] ";
-            }
-            out << type_name(parameter) << ' ' << name(api_.method_get_param_name(method, i));
-            if (attrs & PARAM_ATTRIBUTE_HAS_DEFAULT) {
-                out << " /* default unavailable */";
+            report::Parameter record;
+            record.has_flags = parameter && api_.type_get_attrs;
+            record.flags = readable_handle(parameter) && api_.type_get_attrs
+                               ? api_.type_get_attrs(parameter)
+                               : 0;
+            record.byref = reference(parameter);
+            record.type = type_name(parameter, &record.type_state);
+            record.name = name(api_.method_get_param_name(method, i), &record.name_state);
+            report::parameter_text(out, record);
+            if (record.flags & PARAM_ATTRIBUTE_HAS_DEFAULT)
                 ++totals.unavailable_values;
-            } else if (attrs & PARAM_ATTRIBUTE_OPTIONAL)
-                out << " /* optional */";
             if (!api_.type_get_attrs)
                 ++totals.missing_parameters;
+            if (collected)
+                collected->push_back(std::move(record));
         }
         return true;
     }
@@ -692,7 +814,16 @@ class Writer {
             auto* p = const_cast<PropertyInfo*>(property);
             auto* get = api_.property_get_get_method(p);
             auto* set = api_.property_get_set_method(p);
-            auto label = name(api_.property_get_name(p));
+            const auto start = out.view().size();
+            report::Declaration record;
+            auto label = name(api_.property_get_name(p), &record.name_state);
+            record.kind = "property";
+            record.type_state = "unavailable";
+            if (bundle_ && api_.property_get_flags)
+                record.raw_flags = api_.property_get_flags(p);
+            record.name = label;
+            if ((get && !readable_handle(get)) || (set && !readable_handle(set)))
+                return false;
             const auto ng = get ? api_.method_get_param_count(get) : 0;
             const auto ns = set ? api_.method_get_param_count(set) : 0;
             if (ng > kMaxParameters || ns > kMaxParameters) {
@@ -700,16 +831,23 @@ class Writer {
                                             : "invalid getter parameter count";
                 return false;
             }
+            uint32_t implementation{};
+            const auto getter = get ? api_.method_get_flags(get, &implementation) : 0;
+            const auto setter = set ? api_.method_get_flags(set, &implementation) : 0;
+            if (get)
+                record.getter = getter;
+            if (set)
+                record.setter = setter;
             const auto* read = get ? api_.method_get_return_type(get) : nullptr;
             const auto* write = ns ? api_.method_get_param(set, ns - 1) : nullptr;
             if ((!get && !set) || (get && !read) || (set && !write)) {
                 ++totals.incomplete_properties;
                 out << "\t// Unknown property: " << label << '\n';
+                record.reason = "missing-accessor-information";
+                if (!emit_member(record, count - 1, out, start))
+                    return false;
                 continue;
             }
-            uint32_t implementation{};
-            const auto getter = get ? api_.method_get_flags(get, &implementation) : 0;
-            const auto setter = set ? api_.method_get_flags(set, &implementation) : 0;
             const auto access = format::property_access(get, getter, set, setter);
             bool consistent = access.consistent;
             if (get && set) {
@@ -732,27 +870,28 @@ class Writer {
             if (!consistent) {
                 ++totals.incomplete_properties;
                 out << "\t// Inconsistent property: " << label << '\n';
+                record.reason = "inconsistent-accessor-information";
+                if (!emit_member(record, count - 1, out, start))
+                    return false;
                 continue;
             }
-            out << '\t';
-            format::modifiers(out, access.flags);
+            record.flags = access.flags;
+            record.name = label;
             const auto* type = get ? read : write;
-            if (byref(type))
-                out << "ref ";
-            out << type_name(type) << ' ' << label;
-            const auto indices = get ? ng : ns - 1;
-            if (indices) {
-                out << '[';
-                if (!parameters(out, get ? get : set, indices))
-                    return false;
-                out << ']';
-            }
-            out << " { ";
+            record.byref = reference(type);
+            record.type = type_name(type, &record.type_state);
+            record.count = get ? ng : ns - 1;
             if (get)
-                out << access.getter << "get; ";
+                record.getter = getter;
             if (set)
-                out << access.setter << "set; ";
-            out << "}\n";
+                record.setter = setter;
+            report::property_begin(out, record);
+            if (record.count.value_or(0) && !parameters(out, get ? get : set, *record.count,
+                                                        bundle_ ? &record.parameters : nullptr))
+                return false;
+            report::property_end(out, record);
+            if (!emit_member(record, count - 1, out, start))
+                return false;
         }
         return true;
     }
@@ -788,43 +927,70 @@ class Writer {
                 pointer && (maps_.executable(pointer) || api_.executable(pointer, maps_));
             const bool rva = va && pointer >= base_ && same_module(pointer);
             totals.address(va, rva);
-            out << "\t// RVA: ";
-            if (rva) {
-                out << "0x";
-                out.hex(pointer - base_);
-            } else
-                out << "unavailable";
-            out << " VA: 0x";
-            out.hex(va ? pointer : 0);
-            out << '\n';
-            uint32_t implementation_flags{};
-            const auto flags = api_.method_get_flags(method, &implementation_flags);
-            out << '\t';
-            format::modifiers(out, flags);
-            if (implementation_flags) {
-                out << "/* impl=0x";
-                out.hex(implementation_flags);
-                out << " */ ";
+            const auto start = out.view().size();
+            report::Declaration record;
+            record.kind = "method";
+            record.has_flags = true;
+            if (bundle_) {
+                if (api_.method_get_token)
+                    record.token = api_.method_get_token(method);
+                if (api_.method_is_generic)
+                    record.is_generic = api_.method_is_generic(method);
+                if (api_.method_is_inflated)
+                    record.is_inflated = api_.method_is_inflated(method);
             }
+            record.module = "module0";
+#if defined(__aarch64__)
+            record.isa = "arm64";
+#elif defined(__arm__)
+            record.isa = (pointer & 1) ? "thumb" : "arm";
+#elif defined(__x86_64__)
+            record.isa = "x86_64";
+#elif defined(__i386__)
+            record.isa = "x86";
+#endif
+            if (va)
+                record.va = pointer;
+            if (rva) {
+                record.rva = pointer - base_;
+                auto relative = *record.rva;
+#if defined(__arm__)
+                relative &= ~uint64_t(1);
+#endif
+                for (const auto& segment : api_.module_image.segments) {
+                    if (!bundle_)
+                        break;
+                    if (segment.type == elf::kLoad && relative >= segment.vaddr &&
+                        relative - segment.vaddr < segment.filesz &&
+                        segment.offset <= UINT64_MAX - (relative - segment.vaddr)) {
+                        record.file_offset = segment.offset + relative - segment.vaddr;
+                        break;
+                    }
+                }
+            }
+            record.flags = api_.method_get_flags(method, &record.implementation);
             const auto* result = api_.method_get_return_type(method);
-            if (byref(result))
-                out << "ref ";
-            out << type_name(result) << ' ' << name(api_.method_get_name(method)) << '(';
+            record.byref = reference(result);
+            record.type = type_name(result, &record.type_state);
+            const auto label = name(api_.method_get_name(method), &record.name_state);
+            record.name = label;
             const auto parameter_count = api_.method_get_param_count(method);
             if (parameter_count > kMaxParameters) {
                 error = "invalid parameter count";
                 return false;
             }
-            if (!parameters(out, method, parameter_count))
+            record.count = parameter_count;
+            report::method_begin(out, record);
+            if (!parameters(out, method, parameter_count, bundle_ ? &record.parameters : nullptr))
                 return false;
-            const bool external =
-                (flags & (METHOD_ATTRIBUTE_ABSTRACT | METHOD_ATTRIBUTE_PINVOKE_IMPL)) ||
-                (implementation_flags & METHOD_IMPL_ATTRIBUTE_INTERNAL_CALL) ||
-                (implementation_flags & METHOD_IMPL_ATTRIBUTE_CODE_TYPE_MASK) ==
-                    METHOD_IMPL_ATTRIBUTE_NATIVE ||
-                (implementation_flags & METHOD_IMPL_ATTRIBUTE_CODE_TYPE_MASK) ==
-                    METHOD_IMPL_ATTRIBUTE_RUNTIME;
-            out << (external ? ");\n" : ") { }\n");
+            report::method_end(out, record);
+            if (!va)
+                record.reason =
+                    calibration_reason.empty() ? "native-address-unavailable" : calibration_reason;
+            else if (!rva)
+                record.reason = "address-outside-owning-module";
+            if (!emit_member(record, method_index, out, start))
+                return false;
             ++totals.methods;
         }
         return true;
@@ -842,6 +1008,9 @@ class Writer {
     std::unordered_map<const char*, std::string> names_;
     size_t name_cache_bytes_{}, type_cache_bytes_{};
     std::optional<size_t> method_offset_;
+    report::Bundle* bundle_{};
+    bool structured_{};
+    std::string type_id_, type_key_;
     Clock::time_point deadline_;
 };
 } // namespace
@@ -993,26 +1162,52 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
         LOGE("stage=output fatal=%s", output.error().c_str());
         return failed("output", output.error());
     }
+    std::unique_ptr<report::Bundle> bundle;
+    if (options.structured) {
+        bundle = std::make_unique<report::Bundle>(directory, options.process);
+        if (!bundle->good())
+            return failed("report", bundle->error());
+    }
     const auto started = Clock::now();
-    Writer writer(api, output, reinterpret_cast<uintptr_t>(info.dli_fbase), options.format_seconds);
+    Writer writer(api, output, reinterpret_cast<uintptr_t>(info.dli_fbase), options.format_seconds,
+                  bundle.get());
+    if (bundle) {
+        report::Declaration module;
+        module.kind = "module";
+        module.id = "module0";
+        const auto path = writer.name(info.dli_fname, &module.name_state);
+        module.name = std::string_view(path).substr(
+            path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
+        module.module_path = path;
+        module.source = "runtime-ELF-program-headers";
+        module.key = report::Identity("", "module", module.name).key();
+        module.load_bias = api.module_image.load_bias;
+        module.machine = api.module_image.machine;
+        for (const auto& segment : api.module_image.segments)
+            module.segments.push_back({segment.type, segment.flags, segment.offset, segment.vaddr,
+                                       segment.filesz, segment.memsz});
+        if (!bundle->declaration(module))
+            return failed("report", bundle->error());
+    }
     writer.calibrate_method_layout();
-    if (!output.write(
+    if (!writer.write(
             "// Zygisk-Il2CppDumper: live runtime API dump\n// Metadata and registrations are "
             "supplied by IL2CPP; no private metadata layout is assumed.\n")) {
-        LOGE("stage=output fatal=%s", output.error().c_str());
-        return failed("output", output.error());
+        LOGE("stage=output fatal=%s", writer.error.c_str());
+        return failed("output", writer.error);
     }
     if (filename.starts_with("dump-~")) {
         auto original = options.process;
         format::escape_name(original);
-        if (!output.write("// Process: " + original + "\n")) {
-            LOGE("stage=output fatal=%s", output.error().c_str());
-            return failed("output", output.error());
+        if (!writer.write("// Process: " + original + "\n")) {
+            LOGE("stage=output fatal=%s", writer.error.c_str());
+            return failed("output", writer.error);
         }
     }
     struct ImageSnapshot {
         const Il2CppImage* image;
         std::string name;
+        std::string_view name_state;
     };
     std::vector<ImageSnapshot> images;
     images.reserve(count);
@@ -1027,20 +1222,60 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
             LOGE("stage=enumerate fatal=null-image index=%zu", i);
             return failed("enumerate", "null-image");
         }
-        auto image_name = writer.name(api.image_get_name(image));
+        std::string_view name_state;
+        auto image_name = writer.name(api.image_get_name(image), &name_state);
         if (image_name.size() > kMaxImageNameBytes - image_name_bytes) {
             LOGE("stage=enumerate fatal=image-name-budget-exceeded");
             return failed("enumerate", "image-name-budget-exceeded");
         }
         image_name_bytes += image_name.size();
-        images.push_back({image, std::move(image_name)});
-        if (!output.write("// Image " + std::to_string(i) + ": " + images.back().name + "\n")) {
-            LOGE("stage=output fatal=%s", output.error().c_str());
-            return failed("output", output.error());
+        images.push_back({image, std::move(image_name), name_state});
+        if (bundle) {
+            report::Declaration record;
+            record.kind = "assembly";
+            const auto id = "a" + std::to_string(i);
+            record.id = id;
+            record.name = images.back().name;
+            record.name_state = images.back().name_state;
+            record.key = report::Identity("", "assembly", record.name).key();
+            if (!bundle->declaration(record))
+                return failed("report", bundle->error());
+        }
+        if (!writer.write("// Image " + std::to_string(i) + ": " + images.back().name + "\n")) {
+            LOGE("stage=output fatal=%s", writer.error.c_str());
+            return failed("output", writer.error);
         }
     }
     const bool image_api = api.image_get_class && api.image_get_class_count;
     bool metadata_found = false;
+    size_t metadata_observations = 0;
+    const auto report_metadata = [&](std::optional<uint32_t> version, const std::string& origin) {
+        if (!bundle)
+            return true;
+        report::Declaration evidence;
+        evidence.kind = "evidence";
+        evidence.category = "metadata-version";
+        evidence.name = "metadata-header-version";
+        evidence.key = report::Identity("", "evidence", evidence.name).key();
+        const auto id = "metadata" + std::to_string(metadata_observations++);
+        evidence.id = id;
+        evidence.source = origin;
+        evidence.value.type = "System.UInt32";
+        evidence.value.state = version ? "available" : "unavailable";
+        evidence.reason = version
+                              ? "header observation; runtime layout and Unity version not inferred"
+                              : "no named readable standard metadata header";
+        if (version) {
+            evidence.value.literal = std::to_string(*version);
+            evidence.value.encoding = "little-endian";
+            for (unsigned shift = 0; shift < 32; shift += 8) {
+                const auto byte = (*version >> shift) & 255;
+                evidence.value.data += "0123456789abcdef"[byte >> 4];
+                evidence.value.data += "0123456789abcdef"[byte & 15];
+            }
+        }
+        return bundle->declaration(evidence);
+    };
     const auto metadata_maps = Maps::read_self();
     for (const auto& mapping : metadata_maps.entries()) {
         if (!mapping.readable || mapping.file_offset != 0 ||
@@ -1051,10 +1286,17 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
             LOGI("metadata_source=%s metadata_version=%u (header identification only)",
                  mapping.path.c_str(), header->version);
             metadata_found = true;
+            auto origin = mapping.path;
+            format::escape_name(origin);
+            if (!report_metadata(header->version, origin))
+                return failed("report", bundle->error());
         }
     }
-    if (!metadata_found)
+    if (!metadata_found) {
         LOGI("metadata_source=runtime (no named metadata mapping)");
+        if (!report_metadata(std::nullopt, "runtime-maps"))
+            return failed("report", bundle->error());
+    }
     LOGI("registrations=owned-by-runtime private-registration-layout=unused");
     LOGI("stage=dump strategy=%s assemblies=%zu", image_api ? "image-API" : "managed-reflection",
          count);
@@ -1099,16 +1341,30 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
     }
     const auto& totals = writer.totals;
     const auto summary = totals.summary();
-    if (summary.empty() || !output.write("// Report: " + summary + "\n")) {
-        const auto reason = summary.empty() ? "summary-format-failed" : output.error();
+    if (summary.empty() || !writer.write("// Report: " + summary + "\n")) {
+        const auto reason = summary.empty() ? "summary-format-failed" : writer.error;
         LOGE("stage=output fatal=%s", reason.c_str());
         return failed("output", reason);
     }
     const auto before_publish = Clock::now();
+    if (bundle) {
+        if (!bundle->publish(
+                totals, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                  before_publish - started)
+                                                  .count())))
+            return failed("report", bundle->error());
+        if (outcome)
+            outcome->report_directory = bundle->path();
+        LOGI("stage=report-complete path=%s schema=%u", bundle->path().c_str(),
+             report::kSchemaVersion);
+    }
     if (!output.commit()) {
-        LOGE("stage=output fatal=%s", output.error().c_str());
+        LOGE("stage=output fatal=%s report_available=%s", output.error().c_str(),
+             bundle ? bundle->path().c_str() : "none");
         return failed("output", output.error());
     }
+    if (outcome)
+        outcome->legacy_published = true;
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
     LOGI("stage=timing format_ms=%lld publish_ms=%lld",
@@ -1128,6 +1384,8 @@ bool dump_runtime(void* handle, const std::string& data_directory, const DumpOpt
         outcome->state = totals.warnings() ? State::Warnings : State::Complete;
         outcome->totals = totals;
         outcome->reason = writer.calibration_reason;
+        if (bundle)
+            outcome->report_directory = bundle->path();
     }
     return true;
 }

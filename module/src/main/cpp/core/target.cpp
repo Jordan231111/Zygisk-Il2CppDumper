@@ -12,6 +12,18 @@ constexpr size_t kMaxTargetBytes = 4096;
 bool letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 bool digit(char c) { return c >= '0' && c <= '9'; }
 } // namespace
+int read_flag(int directory, const char* name, bool& enabled) {
+    enabled = false;
+    if (directory < 0)
+        return EBADF;
+    struct stat info{};
+    if (fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) != 0)
+        return errno == ENOENT ? 0 : errno;
+    if (!S_ISREG(info.st_mode) || info.st_size != 0)
+        return EINVAL;
+    enabled = true;
+    return 0;
+}
 int read_targets(int directory, std::string_view build_default, std::string& targets) {
     targets.clear();
     if (directory < 0)

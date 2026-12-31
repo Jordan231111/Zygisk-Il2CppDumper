@@ -122,7 +122,7 @@ class ArchiveTests(unittest.TestCase):
             self.verify()
 
     def test_unexpected_packaged_files(self):
-        for name in ('verbose', 'targets.txt', 'unmount', 'local.properties', 'extra/dump.cs'):
+        for name in ('verbose', 'targets.txt', 'structured', 'unmount', 'local.properties', 'extra/dump.cs'):
             with self.subTest(name=name), patch.dict(self.files, {name: b''}):
                 with self.assertRaisesRegex(ValueError, 'Unexpected'):
                     self.verify()
@@ -255,6 +255,18 @@ class InstallerTests(unittest.TestCase):
         self.install(path='./oldroot/modules/zygisk_il2cppdumper/')
         self.assertEqual((self.old / 'targets.txt').read_bytes(), b'com.existing.app\n')
 
+    def test_structured_flag_is_preserved_without_changing_selection(self):
+        (self.old / 'structured').touch()
+        (self.old / 'targets.txt').write_bytes(b'com.existing.app\n')
+        self.install()
+        self.assertTrue((self.stage / 'structured').is_file())
+        self.assertEqual((self.stage / 'targets.txt').read_bytes(), b'com.existing.app\n')
+
+    def test_invalid_structured_flag_aborts_before_copying_selection(self):
+        (self.old / 'structured').mkdir()
+        (self.old / 'targets.txt').touch()
+        self.install(error='structured')
+        self.assertFalse((self.stage / 'targets.txt').exists())
     def test_fresh_install_has_no_unmount_flag(self):
         self.install()
         self.assertFalse((self.stage / 'unmount').exists())

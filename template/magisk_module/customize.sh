@@ -3,9 +3,9 @@
 install_dir="${MODPATH:?}"
 active_dir="${NVBASE:-/data/adb}/modules/zygisk_il2cppdumper"
 [ -d "$install_dir" ] && [ ! "$install_dir" -ef / ] || abort 'Invalid module directory'
-# Validate both settings before changing either one. A leftover staged
+# Validate settings before changing either one. A leftover staged
 # selection must not take precedence over the user's active configuration.
-for config in targets.txt verbose; do
+for config in targets.txt verbose structured; do
   old="$active_dir/$config"
   dest="$install_dir/$config"
   for file in "$old" "$dest"; do
@@ -17,7 +17,7 @@ for config in targets.txt verbose; do
     abort "Unexpected staged $config. Check the previous installation before upgrading."
   fi
 done
-for config in targets.txt verbose; do
+for config in targets.txt verbose structured; do
   old="$active_dir/$config"
   dest="$install_dir/$config"
   if [ -f "$old" ] && [ ! "$old" -ef "$dest" ]; then

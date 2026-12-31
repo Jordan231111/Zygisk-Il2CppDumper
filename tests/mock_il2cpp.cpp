@@ -324,6 +324,19 @@ EXPORTED const MethodInfo* il2cpp_property_get_set_method(PropertyInfo* property
     return property->set;
 }
 EXPORTED const char* il2cpp_property_get_name(PropertyInfo* property) { return property->name; }
+#ifndef FIXTURE_HIDE_CAPABILITIES
+EXPORTED uint32_t il2cpp_property_get_flags(PropertyInfo*) { return 0x200; }
+EXPORTED uint32_t il2cpp_class_get_type_token(Il2CppClass* klass) {
+    return klass == &player_class ? 0x02000002U : 0x02000003U;
+}
+EXPORTED uint32_t il2cpp_method_get_token(const MethodInfo* method) {
+    return method == &get_name ? 0x06000001U : method == &set_name ? 0x06000002U : 0x06000003U;
+}
+EXPORTED bool il2cpp_class_is_generic(const Il2CppClass* klass) { return klass == &outer; }
+EXPORTED bool il2cpp_class_is_inflated(const Il2CppClass*) { return false; }
+EXPORTED bool il2cpp_method_is_generic(const MethodInfo*) { return false; }
+EXPORTED bool il2cpp_method_is_inflated(const MethodInfo*) { return false; }
+#endif
 EXPORTED int il2cpp_field_get_flags(FieldInfo* field) { return static_cast<int>(field->flags); }
 EXPORTED const Il2CppType* il2cpp_field_get_type(FieldInfo* field) { return field->type; }
 EXPORTED const char* il2cpp_field_get_name(FieldInfo* field) { return field->name; }

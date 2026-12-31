@@ -36,7 +36,7 @@ android {
             cmake {
                 arguments '-DANDROID_STL=c++_static',
                         "-DMODULE_NAME=${moduleLibraryName}",
-                        "-DGAME_PACKAGE_NAME=${targetPackage}"
+                        "-DGAME_PACKAGE_NAME=${targetPackage}", "-DDUMPER_VERSION=${moduleVersion}"
             }
         }
         ndk {

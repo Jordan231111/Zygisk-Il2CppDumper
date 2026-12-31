@@ -129,6 +129,7 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.full_validation
         run: |
           clang-tidy -p build/android module/src/main/cpp/core/*.cpp \
+            module/src/main/cpp/report/*.cpp \
             module/src/main/cpp/*.cpp \
             --checks='-*,clang-analyzer-*,bugprone-use-after-move,bugprone-sizeof-expression' \
             --warnings-as-errors='*' --quiet
