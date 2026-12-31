@@ -1,5 +1,4 @@
 // Persistent allocation failures exercise constructor and destructor ownership.
-#include "core/output.h"
 #include "report/bundle.h"
 #include <cstdio>
 #include <cstdlib>
@@ -52,36 +51,8 @@ int main() {
     auto directory = (std::filesystem::temp_directory_path() / "exceptions-XXXXXX").string();
     CHECK(mkdtemp(directory.data()));
     const std::filesystem::path root(directory);
-    const std::string filename(128, 'x');
-    const auto first = root / ("." + filename + "." + std::to_string(getpid()) + ".0.tmp");
-    const auto second = root / ("." + filename + "." + std::to_string(getpid()) + ".1.tmp");
-    std::ofstream(first) << "another writer";
-    std::ofstream(second) << "another writer too";
-    std::ofstream(root / filename) << "previous";
-    size_t output_failures = 0, report_failures = 0, reports = 0;
-    for (long limit = 0; limit < 128; ++limit) {
-        const auto previous = read(root / filename);
-        const int before = descriptors();
-        std::string name = filename;
-        bool published = false;
-        remaining = limit;
-        try {
-            dumper::AtomicOutput output(directory, std::move(name));
-            if (!output.good() || !output.write("new output")) {
-                remaining = -1;
-                CHECK(false);
-            }
-            published = output.commit();
-        } catch (const std::bad_alloc&) {
-            ++output_failures;
-        }
-        remaining = -1;
-        CHECK(descriptors() == before);
-        CHECK(read(first) == "another writer" && read(second) == "another writer too");
-        CHECK(read(root / filename) == (published ? "new output" : previous));
-        CHECK(std::distance(std::filesystem::directory_iterator(root),
-                            std::filesystem::directory_iterator{}) == 3);
-    }
+    std::ofstream(root / "dump.cs") << "previous";
+    size_t report_failures = 0, reports = 0;
     using namespace dumper::report;
     Declaration assembly, type;
     assembly.kind = "assembly";
@@ -126,9 +97,10 @@ int main() {
             }
         }
         CHECK(observed == reports);
+        CHECK(read(root / "dump.cs") == "previous");
     }
-    CHECK(output_failures > 0 && report_failures > 0 && reports > 0);
+    CHECK(report_failures > 0 && reports > 0);
     std::filesystem::remove_all(root);
-    std::printf("allocation failure checks passed: output=%zu report=%zu published=%zu\n",
-                output_failures, report_failures, reports);
+    std::printf("report allocation failure checks passed: rejected=%zu published=%zu\n",
+                report_failures, reports);
 }

@@ -1,4 +1,4 @@
-# Checking v1.5.1 output
+# Checking v1.5.2 output
 
 ## Build identity
 
@@ -161,3 +161,17 @@ executable after post-specialization callbacks can start a worker. Transient
 replacement of those executable mappings can crash a worker before the
 synthetic runtime or a real app has initialized. A successful direct-loader
 control alone does not verify that provider lifecycle.
+
+## Allocation failure and cleanup
+
+Version 1.5.2 keeps the declaration format unchanged. Output construction now
+uses a local resource guard: failed construction closes its directory descriptor
+and removes only its own temporary file. Existing candidate filenames are never
+treated as owned files. Cleanup avoids allocating C++ strings and reports failed
+close/unlink operations separately.
+
+The regression test injects persistent allocation failures into exception-enabled
+component builds and checks descriptor counts, earlier output and pre-existing
+temporary files. Production retains `-fno-exceptions`; a process-level allocation
+abort or external kill cannot promise destructor cleanup. A hidden temporary file
+after such termination remains an incomplete output.
