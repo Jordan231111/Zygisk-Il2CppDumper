@@ -391,7 +391,7 @@ def import_report(source, destination):
             raise ReportError('index', str(error)) from error
         finally:
             connection.close()
-        with output.open('rb') as file:
+        with output.open('r+b') as file:
             os.fsync(file.fileno())
         output.chmod(0o600)
         require(not destination.is_symlink(), 'path', 'linked destination')

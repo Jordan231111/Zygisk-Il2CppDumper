@@ -311,7 +311,7 @@ def create_index(source, destination, *, addresses=False):
                 report.db.backup(connection, pages=256)
             finally:
                 connection.close()
-            with path.open('rb') as file:
+            with path.open('r+b') as file:
                 os.fsync(file.fileno())
             path.chmod(0o600)
             core.require(not destination.is_symlink(), 'path', 'linked index destination')
