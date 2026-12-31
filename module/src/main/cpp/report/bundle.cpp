@@ -32,6 +32,14 @@ bool Bundle::fail(std::string message) {
 }
 Bundle::Bundle(const std::string& directory, std::string_view process, size_t byte_limit)
     : limit_(byte_limit) {
+    struct Guard {
+        Bundle& bundle;
+        bool active{true};
+        ~Guard() {
+            if (active)
+                bundle.discard();
+        }
+    } guard{*this};
     if (directory.empty() || directory.find('\0') != std::string::npos) {
         fail("invalid report directory");
         return;
@@ -60,8 +68,8 @@ Bundle::Bundle(const std::string& directory, std::string_view process, size_t by
         fail("create report generation");
         return;
     }
-    working_ = temporary;
-    published_ = base + "/run-" + id + "-" + temporary.substr(temporary.size() - 6);
+    working_ = std::move(temporary);
+    published_ = base + "/run-" + id + "-" + working_.substr(working_.size() - 6);
     declarations_ = std::make_unique<AtomicOutput>(working_, "declarations.jsonl", limit_);
     csharp_ = std::make_unique<AtomicOutput>(working_, "dump.cs", limit_);
     if (!declarations_->good() || !csharp_->good()) {
@@ -80,17 +88,27 @@ Bundle::Bundle(const std::string& directory, std::string_view process, size_t by
     header.number(sizeof(uintptr_t) * 8);
     header.raw(",\"name_encoding\":\"byte-escaped-v1\",\"contract\":\"runtime-declarations/1\"}\n");
     raw_record(header);
+    guard.active = !good();
 }
-Bundle::~Bundle() {
+Bundle::~Bundle() { discard(); }
+void Bundle::discard() noexcept {
     declarations_.reset();
     csharp_.reset();
     if (accepted_ || working_.empty())
         return;
-    for (const char* file : {"dump.cs", "declarations.jsonl", "manifest.json", "diagnostics.json"})
-        if (unlink((working_ + "/" + file).c_str()) != 0 && errno != ENOENT)
-            LOGW("stage=report cleanup_failed=%s errno=%d", file, errno);
-    if (rmdir(working_.c_str()) != 0)
+    const int directory = open(working_.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (directory >= 0) {
+        for (const char* file :
+             {"dump.cs", "declarations.jsonl", "manifest.json", "diagnostics.json"})
+            if (unlinkat(directory, file, 0) != 0 && errno != ENOENT)
+                LOGW("stage=report cleanup_failed=%s errno=%d", file, errno);
+        close(directory);
+    } else
+        LOGW("stage=report cleanup_open_failed errno=%d", errno);
+    if (rmdir(working_.c_str()) != 0 && errno != ENOENT)
         LOGW("stage=report cleanup_directory_failed=%s errno=%d", working_.c_str(), errno);
+    else
+        working_.clear();
 }
 bool Bundle::write(AtomicOutput& file, Sha256& checksum, std::string_view text) {
     if (!good())
@@ -187,7 +205,6 @@ bool Bundle::publish(const format::Totals& counts, std::optional<uint64_t> colle
         return fail("report generation already exists");
     if (rename(working_.c_str(), published_.c_str()) != 0)
         return fail("publish report generation");
-    working_ = published_;
     accepted_ = true;
     return true;
 }

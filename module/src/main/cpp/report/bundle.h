@@ -24,6 +24,7 @@ class Bundle {
   private:
     bool write(AtomicOutput& file, Sha256& checksum, std::string_view text);
     bool fail(std::string message);
+    void discard() noexcept;
     std::string working_, published_, error_, process_;
     std::unique_ptr<AtomicOutput> declarations_, csharp_;
     Sha256 declarations_hash_, csharp_hash_;
