@@ -17,16 +17,24 @@ void Json::string(std::string_view value) {
     }
     constexpr char hex[] = "0123456789abcdef";
     text_ << '"';
-    for (unsigned char c : value) {
+    size_t start = 0;
+    for (size_t index = 0; index < value.size(); ++index) {
+        const auto c = static_cast<unsigned char>(value[index]);
+        if (c >= 32 && c != '"' && c != '\\')
+            continue;
+        text_ << value.substr(start, index - start);
         if (c == '"' || c == '\\') {
             text_ << '\\';
             text_ << static_cast<char>(c);
-        } else if (c < 32) {
+        } else {
             text_ << "\\u00";
             text_ << hex[c >> 4] << hex[c & 15];
-        } else
-            text_ << static_cast<char>(c);
+        }
+        if (!text_)
+            return;
+        start = index + 1;
     }
+    text_ << value.substr(start);
     text_ << '"';
 }
 void Json::key(std::string_view value) {

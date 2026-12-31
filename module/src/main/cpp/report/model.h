@@ -63,6 +63,10 @@ class Json {
     void optional(std::optional<uint64_t> value, bool hexadecimal = false);
     bool good() const { return valid_ && bool(text_); }
     std::string_view view() const { return text_.view(); }
+    void clear() {
+        text_.clear();
+        valid_ = true;
+    }
 
   private:
     format::Text text_;

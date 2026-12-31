@@ -33,6 +33,8 @@ The combined native generation is limited to 1 GiB, each JSON record to 32 MiB a
 
 ## Schema 1
 
+Machine-readable definitions are in [report-v1.schema.json](../schemas/report-v1.schema.json) and [manifest-v1.schema.json](../schemas/manifest-v1.schema.json). The streaming consumer additionally checks whole-report relationships and integrity.
+
 Every line in `declarations.jsonl` is an independently valid UTF-8 JSON object, ending in LF. The first record has `kind: "report"`, schema, pointer width, ABI, tool version, process and name encoding. A final `kind: "end"` record reconciles declaration counts. Unknown schemas/kinds and inconsistent relationships fail validation. The schema version is independent of the tool, Unity, application, metadata and runtime-layout versions.
 
 | Field or record | Meaning |
@@ -98,3 +100,7 @@ Redaction removes optional constant values, native addresses, paths and presenta
 `python -m reporting evidence evidence.json` accepts a JSON list of independent `kind`, `value`, `origin` and `confidence` objects. Kinds include application version, Unity editor version, metadata version, runtime layout, architecture, platform and report schema. Confidence is `declared`, `observed`, `inferred` or `unverified`. Conflicting values remain separate candidates. Unity releases are sorted numerically, including `9f1` before `10f1`. A metadata header never supplies an inferred Unity version or establishes runtime-layout support.
 
 The optional runtime token/generic/property flag signatures were cross-checked against [versioned API declarations](https://github.com/MlgmXyysd/libil2cpp/blob/master/libil2cpp/Unity_2023.2/2023.2.6f1/il2cpp-api-functions.h) and existing local API inventories. No implementation source from the Rust reference was incorporated. Missing optional exports remain nonfatal.
+
+## Allocation probe
+
+Configure the host CMake test project with `-DDUMPER_BENCHMARKS=ON` to build `report_allocations`. It serializes the same record 30,000 times and compares a temporary buffer with a reused bounded buffer, reporting C++ allocation counts and requested bytes. This isolates serialization allocations; it does not measure runtime collection, total application allocations or file publication. End-to-end performance must be measured separately with an owned runtime fixture.

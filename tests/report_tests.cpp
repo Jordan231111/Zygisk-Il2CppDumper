@@ -52,6 +52,12 @@ int main(int argc, char** argv) {
     CHECK(bound.good());
     bound.raw("!");
     CHECK(!bound.good());
+    bound.clear();
+    bound.string("");
+    CHECK(bound.good() && bound.view() == "\"\"");
+    broken.clear();
+    broken.string("reset");
+    CHECK(broken.good() && broken.view() == "\"reset\"");
     Declaration record;
     record.kind = "field";
     record.id = "a0.t0.f0";
@@ -154,6 +160,16 @@ int main(int argc, char** argv) {
     {
         Bundle unfinished(directory, "fixture.app");
         CHECK(unfinished.csharp("partial"));
+    }
+    {
+        Bundle invalid(directory, "fixture.app");
+        Declaration bad;
+        bad.name = "\xff";
+        CHECK(!invalid.declaration(bad));
+        CHECK(invalid.error() == "invalid declaration serialization");
+        bad.name = "valid after failure";
+        CHECK(!invalid.declaration(bad));
+        CHECK(!invalid.publish(counts));
     }
     size_t generations = 0;
     for (const auto& item : std::filesystem::directory_iterator(root / "reports")) {

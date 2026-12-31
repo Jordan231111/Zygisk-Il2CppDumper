@@ -114,10 +114,12 @@ bool Bundle::raw_record(Json& json) {
     return true;
 }
 bool Bundle::declaration(const Declaration& record) {
-    Json json;
-    if (!serialize(json, record))
+    if (!good())
+        return false;
+    record_buffer_.clear();
+    if (!serialize(record_buffer_, record))
         return fail("invalid declaration serialization");
-    return raw_record(json);
+    return raw_record(record_buffer_);
 }
 bool Bundle::csharp(std::string_view text) { return good() && write(*csharp_, csharp_hash_, text); }
 bool Bundle::publish(const format::Totals& counts, std::optional<uint64_t> collection_ms) {

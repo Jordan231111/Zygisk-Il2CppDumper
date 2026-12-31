@@ -27,6 +27,7 @@ class Bundle {
     std::string working_, published_, error_, process_;
     std::unique_ptr<AtomicOutput> declarations_, csharp_;
     Sha256 declarations_hash_, csharp_hash_;
+    Json record_buffer_;
     size_t limit_, records_{};
     bool accepted_{};
 };
