@@ -26,6 +26,8 @@ On the tested MuMu image, the host mapped some translated ARM64 code as read-onl
 
 `core/format.*` handles checked, reusable class text, name and literal escaping, modifiers, accessor visibility and totals. See the [v1.5.1 output contract](CORRECTNESS.md) for record identity, limits, publication semantics and omissions.
 
+`report/` contains bounded declaration records, member rendering, JSON serialization and immutable-generation publication. Collection retains one class and its current record at a time. The opt-in bundle has a separate outcome from the legacy alias. The host `reporting` package validates records and uses SQLite for sorting, selection, deterministic identity, comparison and export. [REPORTING.md](REPORTING.md) defines schema 1, resource limits and the current collection scope.
+
 ## Initialization and private layouts
 
 The old `il2cpp_is_vm_thread(nullptr)` loop was not a valid readiness contract. In one supplied target it dereferenced runtime state before that state existed. Simply waiting for corlib was also insufficient: modern Unity can expose corlib before domain/GC initialization finishes, and some releases lazily create their domain.

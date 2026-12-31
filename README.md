@@ -6,7 +6,7 @@ A Zygisk module for authorized runtime analysis of Unity IL2CPP applications. Ex
 
 **Requires a rooted Android device and a working Zygisk provider** such as Magisk or a compatible implementation on KernelSU or APatch. The contents of `dump.cs` depend on what the running app exposes. The module does not recover the original C# source code.
 
-Version 1.5.1 records build provenance and a final report status. See [how to verify a build and read the counters](docs/CORRECTNESS.md) for the updated declaration, escaping and cleanup rules.
+Version 1.6 adds opt-in [structured reports and offline consumers](docs/REPORTING.md), preserving the existing `dump.cs` workflow. See [how to verify a build and read the counters](docs/CORRECTNESS.md) for declaration, escaping and cleanup rules.
 
 ## How to use
 
@@ -59,7 +59,7 @@ On Windows, use `.venv\Scripts\python.exe` and `gradlew.bat`, and quote the enti
 
 Add that line to the ignored `local.properties` file, preserving any existing `sdk.dir` line. Set `ANDROID_HOME` to your SDK and `JAVA_HOME` to your JDK. This selects the real `bin/cmake.exe` instead of a nonexistent `.venv/bin/cmake.exe`.
 
-Outputs are `out/zygisk-il2cppdumper-v1.5.1-release.zip` and, for `:module:assembleDebug`, the corresponding Debug ZIP. These are modules, not APKs. Release and Debug both isolate their C++ symbols and statically link the C++ runtime. Debug retains native debugging information before AGP's packaging strip step; unstripped binaries are under `module/build/intermediates/cxx/`.
+Outputs are `out/zygisk-il2cppdumper-v1.6.0-release.zip` and, for `:module:assembleDebug`, the corresponding Debug ZIP. These are modules, not APKs. Release and Debug both isolate their C++ symbols and statically link the C++ runtime. Debug retains native debugging information before AGP's packaging strip step; unstripped binaries are under `module/build/intermediates/cxx/`.
 
 Release builds also produce `out/zygisk.zip`, a byte-identical copy of the versioned Release module. Local builds also write `out/zygisk-release.json`. Check it against the current commit before relying on an existing archive. Both build routes use the same packaging task.
 
@@ -115,7 +115,7 @@ On KernelSU, use its module installer instead of the Magisk command:
 adb -s DEVICE shell su -c '/data/adb/ksu/bin/ksud module install /data/local/tmp/il2cppdumper.zip'
 ```
 
-Version 1.5 removes the module's optional unmount request. Upgrades preserve `targets.txt` and `verbose`, and remove an obsolete `unmount` flag. Provider-level denylist/unmount settings still belong to your root manager. Apps that reject the device or instrumentation environment can still exit before dumping; removing the option does not fix those app-side restrictions.
+Version 1.5 removes the module's optional unmount request. Upgrades preserve `targets.txt`, `verbose` and the optional `structured` reporting flag, and remove an obsolete `unmount` flag. Provider-level denylist/unmount settings still belong to your root manager. Apps that reject the device or instrumentation environment can still exit before dumping; removing the option does not fix those app-side restrictions.
 
 A module binary update requires a reboot. Never replace just one ABI in a module using native-bridge translation.
 
