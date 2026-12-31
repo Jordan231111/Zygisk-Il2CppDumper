@@ -77,6 +77,7 @@ The host library and CLI use Python 3.11+ and its standard library. Run from the
 
 ```sh
 python -m reporting index reports/session-001 reports/session-001.sqlite
+python -m reporting query reports/session-001.sqlite --search Player --limit 50
 python -m reporting query reports/session-001 --search Player --limit 50
 python -m reporting export reports/session-001 exports/normalized --profile diff
 python -m reporting export reports/session-001 exports/types \
@@ -95,15 +96,36 @@ Split filenames use ASCII identities and a path map, avoiding reserved display n
 
 The diff profile removes presentation, acquisition order and volatile native addresses by default. `--addresses` retains native addresses. Duplicate subtrees receive deterministic identities and equal duplicates retain their multiplicity. Semantic comparison ignores formatting and compares duplicate-aware multisets. If more than one unmatched candidate shares a semantic key, it reports ambiguous additions/removals instead of guessing a pairing.
 
-Redaction removes optional constant values, native addresses, paths and presentation. Names and declaration relationships remain visible. CSV/TSV preserve quoted Unicode text exactly; spreadsheet applications may interpret leading formula characters. Paginated HTML escapes report text and shows 100 records at a time. Global viewer search and configurable history are separate follow-on work.
+Redaction removes optional constant values, native locations, paths, presentation, detailed diagnostic strings and unknown extension fields. Stable output IDs are recomputed from the redacted representation. Filter values are redacted while their scope and excluded counts remain explicit. Names and declaration relationships remain visible. CSV/TSV preserve quoted Unicode text exactly; spreadsheet applications may interpret leading formula characters. Paginated HTML escapes report text and shows 100 records at a time.
 
-`legacy` requires an original bundle and unfiltered flat C# output; it copies the verified original C# bytes. `diagnostics` requires `--format diagnostics` and emits only quality/selection summaries. The SQLite index exposes `records`, `links` and `metadata` for direct host queries. The current CLI accepts original bundles or JSON Lines; it does not yet reuse a saved index as its input.
+Filtering provenance survives later exports: an unfiltered export of a filtered input still declares a filtered scope and preserves its selection history. Up to 64 transformation stages are accepted; exceeding that limit fails explicitly.
+
+`legacy` requires an original bundle and unfiltered flat C# output; it copies the verified original C# bytes. `diagnostics` requires `--format diagnostics` and emits only quality/selection summaries. The SQLite index exposes `records`, `links` and `metadata` for direct host queries. Queries, exports and comparisons also accept a versioned prepared index. They copy it to an isolated working database and reuse its normalization where the requested address mode matches. The source index remains unchanged.
+
+Index inputs are derived caches: their version, SQLite integrity, record counts and ownership are checked, and their integrity state is reported as `cached`. This is distinct from revalidating the original native bundle. Rebuild an edited, damaged or unversioned index from its original report. Queries use fixed, parameterized statements; caches containing views or triggers are rejected.
 
 ## Version evidence
 
 `python -m reporting evidence evidence.json` accepts a JSON list of independent `kind`, `value`, `origin` and `confidence` objects. Kinds include application version, Unity editor version, metadata version, runtime layout, architecture, platform and report schema. Confidence is `declared`, `observed`, `inferred` or `unverified`. Conflicting values remain separate candidates. Unity releases are sorted numerically, including `9f1` before `10f1`. A metadata header never supplies an inferred Unity version or establishes runtime-layout support.
 
 The optional runtime token/generic/property flag signatures were cross-checked against [versioned API declarations](https://github.com/MlgmXyysd/libil2cpp/blob/master/libil2cpp/Unity_2023.2/2023.2.6f1/il2cpp-api-functions.h) and existing local API inventories. No implementation source from the Rust reference was incorporated. Missing optional exports remain nonfatal.
+
+## Local browser and report history
+
+```sh
+python -m reporting serve reports/session-001.sqlite
+python -m reporting history add reports/session-001 reports/history
+python -m reporting history list reports/history
+python -m reporting history prune reports/history --keep 10 --dry-run
+python -m reporting history prune reports/history --keep 10
+python -m reporting history cleanup reports/history
+```
+
+The viewer prints a local URL, binds only to `127.0.0.1` and uses a new session URL each time. It supports literal name search, assembly/namespace/member/visibility/warning filters, paginated results and declaration details. It keeps the index open and requests at most 100 results per page. Detail responses above 4 MiB direct the user to the CLI. Stop it with Ctrl-C. Browser text is inserted as text, and the viewer has no external scripts or network resources.
+
+History accepts native bundles or JSON Lines and stores numbered `report-00000001` directories. Adding never prunes existing entries. Numbers are reserved under a file lock before copying, so failed additions can leave gaps. Publication occurs only after copied content validates. The counter and lock files are reserved history state; preserve them. History metadata is bounded to 10,000 entries and 16 MiB in one operation.
+
+Pruning validates stored payloads and retires a generation by rename before removing its files. It reports planned removals, actual removals and separate publication/cleanup failures. `cleanup` retries recognized retired entries. Unknown directories, modified payloads, symlinks and added user files are preserved. Listing reads entry markers and reports integrity as `unchecked`; pruning verifies the contents. This local history is separate from the app's native generation directories.
 
 ## Allocation probe
 

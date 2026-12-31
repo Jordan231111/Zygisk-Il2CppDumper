@@ -8,7 +8,7 @@ from . import core
 from .compare import compare_reports
 from .evidence import summarize_evidence
 from .export import export_report
-from .query import Report, Selection, encode
+from .query import Report, Selection, create_index, encode
 
 
 def selection_arguments(parser):
@@ -50,6 +50,22 @@ def parser():
     compare.add_argument('--addresses', action='store_true')
     evidence = commands.add_parser('evidence', help='Validate independent version evidence and identify conflicts')
     evidence.add_argument('source', type=pathlib.Path, help='JSON list of kind/value/origin/confidence objects')
+    viewer = commands.add_parser('serve', help='Browse and search a report through a local browser')
+    viewer.add_argument('source', type=pathlib.Path)
+    viewer.add_argument('--port', type=int, default=0, help='Local port; zero chooses an available port')
+    history = commands.add_parser('history', help='Add, list or explicitly prune numbered report history')
+    actions = history.add_subparsers(dest='action', required=True)
+    add = actions.add_parser('add')
+    add.add_argument('source', type=pathlib.Path)
+    add.add_argument('directory', type=pathlib.Path)
+    listing = actions.add_parser('list')
+    listing.add_argument('directory', type=pathlib.Path)
+    prune = actions.add_parser('prune')
+    prune.add_argument('directory', type=pathlib.Path)
+    prune.add_argument('--keep', required=True, type=int)
+    prune.add_argument('--dry-run', action='store_true')
+    cleanup = actions.add_parser('cleanup')
+    cleanup.add_argument('directory', type=pathlib.Path)
     return root
 
 
@@ -58,7 +74,7 @@ def main(argv=None):
     if args.command == 'inspect':
         result = core.inspect_report(args.source)
     elif args.command == 'index':
-        result = core.import_report(args.source, args.destination)
+        result = create_index(args.source, args.destination)
     elif args.command == 'export':
         result = export_report(args.source, args.destination, format=args.format, profile=args.profile,
                                selection=get_selection(args), split=args.split, workers=args.workers,
@@ -75,10 +91,27 @@ def main(argv=None):
         return 0
     elif args.command == 'compare':
         result = compare_reports(args.before, args.after, args.destination, addresses=args.addresses)
+    elif args.command == 'serve':
+        from .viewer import serve
+        serve(args.source, args.port)
+        return 0
+    elif args.command == 'history':
+        from .history import add_history, cleanup_history, entries, prune_history
+        if args.action == 'add':
+            result = add_history(args.source, args.directory)
+        elif args.action == 'list':
+            result = dict(entries=entries(args.directory))
+        elif args.action == 'cleanup':
+            result = cleanup_history(args.directory)
+        else:
+            result = prune_history(args.directory, args.keep, dry_run=args.dry_run)
     else:
         with core.checked_file(args.source, 1024 * 1024) as file:
             result = summarize_evidence(core.parse_json(file.read(1024 * 1024 + 1)))
     print(encode(result))
+    if args.command == 'history' and (result.get('publication_failures') or
+            (args.action == 'cleanup' and result.get('cleanup_failures'))):
+        return 1
     return 0
 
 

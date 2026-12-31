@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Declaration browser</title>
+<link rel="stylesheet" href="style.css">
+<header><div><span class="eyebrow">IL2CPP · LOCAL REPORT</span><h1>Declaration browser</h1></div><p id="quality" role="status">Loading report…</p></header>
+<main>
+<form id="filters" role="search">
+<label class="wide">Name contains<input name="search" autocomplete="off" placeholder="Find a type or member"></label>
+<label>Kind<select name="member"><option value="">All records</option><option>type</option><option>field</option><option>property</option><option>method</option><option>event</option><option>assembly</option><option>module</option><option>evidence</option></select></label>
+<label>Assembly<input name="assembly" placeholder="Exact name"></label>
+<label>Namespace<input name="namespace" placeholder="Exact namespace"></label>
+<label>Visibility<select name="visibility"><option value="">All visibility</option><option>public</option><option>protected</option><option>internal</option><option>private</option><option>protected-internal</option><option>private-protected</option><option>unknown</option></select></label>
+<label class="check"><input name="warnings" type="checkbox" value="true">Warnings only</label><button type="submit">Search</button>
+</form>
+<p id="message" role="status" aria-live="polite"></p>
+<div class="layout"><section aria-label="Search results"><div class="toolbar"><strong id="count">Records</strong><div><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div></div><div class="scroll"><table><thead><tr><th>Kind</th><th>Name</th><th>Namespace</th></tr></thead><tbody id="results"></tbody></table></div></section>
+<aside aria-label="Declaration detail"><h2 id="selected-name">Select a declaration</h2><p id="selected-kind">Available declarations and missing information are shown as recorded.</p><pre id="declaration"></pre><details><summary>Structured record</summary><pre id="record"></pre></details></aside></div>
+</main><script src="app.js"></script>
+</html>

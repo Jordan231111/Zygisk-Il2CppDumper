@@ -20,6 +20,29 @@ concurrency:
   group: build-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: true
 jobs:
+  offline-reports:
+    if: github.event_name != 'workflow_dispatch' || inputs.full_validation
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-26.04
+            python: '3.11'
+          - os: windows-2025
+            python: '3.11'
+          - os: windows-2025
+            python: '3.15'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install jsonschema==4.26.0
+      - run: python -W error -O -m unittest discover -s tests -p 'test_report*.py' -v
   host-tests:
     if: github.event_name != 'workflow_dispatch' || inputs.full_validation
     runs-on: ubuntu-26.04
@@ -50,9 +73,9 @@ jobs:
           ctest --test-dir build/host32 --output-on-failure --output-junit results.xml
           build/host32/core_tests --require-high-address
   android:
-    needs: host-tests
+    needs: [host-tests, offline-reports]
     # Package-only builds deliberately skip host tests; failed validation still blocks publishing.
-    if: ${{ !cancelled() && (needs.host-tests.result == 'success' || needs.host-tests.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.host-tests.result == 'success' || needs.host-tests.result == 'skipped') && (needs.offline-reports.result == 'success' || needs.offline-reports.result == 'skipped') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
