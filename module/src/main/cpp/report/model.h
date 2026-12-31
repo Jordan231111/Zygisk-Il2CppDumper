@@ -34,7 +34,7 @@ struct Declaration {
     std::optional<uint32_t> machine;
     std::string_view module, module_path, isa;
     std::vector<Segment> segments;
-    std::optional<uint32_t> count, index, getter, setter, raw_flags;
+    std::optional<uint32_t> count, index, getter, setter, raw_flags, declaration_flags;
     std::optional<bool> is_generic, is_inflated;
     std::string_view category, space, source{"runtime-api"};
     std::optional<bool> byref;

@@ -57,6 +57,8 @@ public final class Fixture extends Instrumentation {
             if (status == 0) {
                 code = Activity.RESULT_OK;
                 result.putString("fixture", zygisk ? "zygisk-passed" : "arm64-passed");
+                if (zygisk)
+                    result.putString("files_dir", getTargetContext().getFilesDir().getAbsolutePath());
             } else {
                 result.putInt("failed_mode", status - 1);
             }

@@ -77,6 +77,12 @@ int main(int argc, char** argv) {
     CHECK(output.view().find("\"offset\":\"0x0\"") != std::string_view::npos);
     CHECK(output.view().find("\"flags\":86") != std::string_view::npos);
     CHECK(output.view().find("\"token\":null") != std::string_view::npos);
+    Declaration unavailable_property;
+    unavailable_property.kind = "property";
+    unavailable_property.reason = "missing-accessor-information";
+    Json property_json;
+    CHECK(serialize(property_json, unavailable_property));
+    CHECK(property_json.view().find("\"declaration_flags\":null") != std::string_view::npos);
     std::cout << output.view();
     std::string temporary =
         (std::filesystem::temp_directory_path() / "report-tests-XXXXXX").string();

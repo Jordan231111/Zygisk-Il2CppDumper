@@ -209,8 +209,7 @@ def validate_record(record):
                     len(data) == WIDTHS[value['type']] * 2, 'value', 'scalar width')
     if value.get('state') == 'null':
         require(value.get('type') == 'System.String', 'value', 'null literal type')
-    if kind in ('type', 'assembly', 'field', 'method', 'property', 'module'):
-        require(record_key(record) == record['key'], 'identity', 'semantic key mismatch')
+    require(record_key(record) == record['key'], 'identity', 'semantic key mismatch')
 
 
 def create_database(connection):

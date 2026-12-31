@@ -114,6 +114,9 @@ try:
             raise RuntimeError('Independent accessor visibility lost')
         if prop['flags'] != 0x200 or prop['declaration_flags'] & 7 != 6:
             raise RuntimeError('Raw property flags and derived declaration flags confused')
+        for prop in props:
+            if prop['reason'] and prop['declaration_flags'] is not None:
+                raise RuntimeError('Unavailable property visibility represented as a real flag')
         tokens = {r['token'] for r in records if r['kind'] == 'method'}
         if tokens != {0x06000001, 0x06000002, 0x06000003}:
             raise RuntimeError('Method tokens lost')

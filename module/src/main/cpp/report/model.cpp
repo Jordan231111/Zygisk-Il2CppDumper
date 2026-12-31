@@ -69,7 +69,7 @@ bool serialize(Json& j, const Declaration& r) {
     j.string(r.type_state);
     if (r.kind == "property") {
         j.raw(",\"declaration_flags\":");
-        j.number(r.flags);
+        j.optional(r.declaration_flags);
     }
     j.raw(",\"flags\":");
     if (r.kind == "property")

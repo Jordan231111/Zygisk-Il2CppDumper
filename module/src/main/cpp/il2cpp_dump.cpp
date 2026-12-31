@@ -876,6 +876,7 @@ class Writer {
                 continue;
             }
             record.flags = access.flags;
+            record.declaration_flags = access.flags;
             record.name = label;
             const auto* type = get ? read : write;
             record.byref = reference(type);
