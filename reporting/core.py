@@ -11,6 +11,8 @@ import stat
 import tempfile
 
 SCHEMA = 1
+INDEX_SCHEMA = 1
+INDEX_APPLICATION = 0x49324344
 MAX_LINE = 32 * 1024 * 1024
 MAX_BYTES = 1024 * 1024 * 1024
 KINDS = {'assembly', 'type', 'field', 'property', 'method', 'event', 'module', 'evidence'}
@@ -153,6 +155,12 @@ def validate_record(record):
             'identity', 'invalid owner key')
     for key in ('namespace', 'raw_name', 'declaring_type', 'category', 'reason'):
         require(isinstance(record.get(key, ''), str), 'record', key)
+    for key in ('parent_type', 'enum_storage'):
+        require(isinstance(record.get(key, ''), str), 'record', key)
+    require(record.get('byref') is None or type(record['byref']) is bool, 'record', 'byref')
+    interfaces = record.get('interfaces', [])
+    require(isinstance(interfaces, list) and len(interfaces) <= 65536 and
+            all(isinstance(name, str) for name in interfaces), 'record', 'interfaces')
     require(re.fullmatch('[0-9a-f]{64}', record['key']), 'identity', 'invalid semantic key')
     flags = record.get('flags')
     require(flags is None or integer(flags, 0xffffffff), 'record', 'flags')
@@ -191,12 +199,19 @@ def validate_record(record):
                 isinstance(param.get('type'), str), 'parameter', 'name/type')
         require(param.get('byref') is None or type(param['byref']) is bool, 'parameter', 'byref')
         require(param.get('flags') is None or integer(param['flags'], 0xffffffff), 'parameter', 'flags')
+        require('default_state' not in param or param['default_state'] in
+                ('unknown', 'unavailable', 'not-applicable', 'redacted'), 'parameter', 'default state')
+        for key, allowed in (('name_state', ('available', 'missing', 'unreadable')),
+                             ('type_state', ('available', 'unavailable', 'not-applicable'))):
+            require(key not in param or param[key] in allowed, 'parameter', key)
     count = record.get('parameter_count')
     require(count is None or integer(count, 4096), 'record', 'parameter count')
-    if kind == 'method' or kind == 'property' and not record.get('reason'):
+    if kind == 'method' or kind == 'property' and (count is not None or not record.get('reason')):
         require(count == len(parameters), 'counts', 'parameter count mismatch')
     value = record.get('value', {})
     require(isinstance(value, dict) and isinstance(value.get('state'), str), 'value', 'state')
+    for key in ('type', 'literal', 'data', 'encoding'):
+        require(isinstance(value.get(key, ''), str), 'value', key)
     require(value['state'] in ('not-applicable', 'available', 'null', 'unavailable', 'unsupported', 'redacted'),
             'value', 'unsupported value state')
     if value.get('state') == 'available':
@@ -214,6 +229,8 @@ def validate_record(record):
 
 
 def create_database(connection):
+    connection.execute(f'PRAGMA application_id={INDEX_APPLICATION}')
+    connection.execute(f'PRAGMA user_version={INDEX_SCHEMA}')
     connection.executescript("""
         PRAGMA foreign_keys=ON;
         PRAGMA cache_size=-8192;
@@ -376,6 +393,7 @@ def import_report(source, destination):
             connection.close()
         with output.open('rb') as file:
             os.fsync(file.fileno())
+        output.chmod(0o600)
         require(not destination.is_symlink(), 'path', 'linked destination')
         output.replace(destination)
     return result

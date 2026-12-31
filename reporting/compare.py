@@ -54,5 +54,6 @@ def compare_reports(before, after, destination, *, addresses=False):
                 stream.write(encode(dict(kind='summary', **result)) + '\n')
                 stream.flush()
                 os.fsync(stream.fileno())
+            path.chmod(0o600)
             path.replace(destination)
         return result

@@ -66,11 +66,11 @@ def counts(records):
     return {name: records.get(kind, 0) for name, kind in core.COUNTS.items()}
 
 
-def redact(record):
-    result = {k: v for k, v in record.items()
-              if k not in {'va', 'rva', 'file_offset', 'load_bias', 'module_path', 'source', 'csharp'}}
-    if result.get('value', {}).get('state') in ('available', 'null'):
-        result['value'] = dict(state='redacted', type=result['value'].get('type', ''))
+def redacted_selection(selection):
+    result = {key: selection[key] for key in ('selected', 'excluded', 'context', 'scope') if key in selection}
+    result['criteria'] = {key: 'redacted' for key in selection.get('criteria', {})
+                          if key in Selection.__dataclass_fields__}
+    result['records'] = {key: value for key, value in selection.get('records', {}).items() if key in core.KINDS}
     return result
 
 
@@ -163,12 +163,12 @@ def _type_output(report, root, split, workers, budget):
 def _jsonl(report, root, selection, profile, budget):
     header = dict(kind='report', schema=1, name_encoding='byte-escaped-v1',
                   pointer_bits=report.summary['header']['pointer_bits'],
-                  contract='derived-declarations/1', profile=profile, selection=selection)
+                  contract='derived-declarations/1', profile=profile,
+                  selection={key: value for key, value in selection.items() if key != 'history'},
+                  selection_history=selection['history'])
     with budget.open(root / 'declarations.jsonl') as stream:
         stream.write(encode(header) + '\n')
         for record in report.records(canonical=profile in ('diff', 'redacted')):
-            if profile == 'redacted':
-                record = redact(record)
             # The source schema requires the presentation key, even when a
             # normalized or redacted view intentionally has no presentation.
             record.setdefault('csharp', '')
@@ -229,11 +229,15 @@ def export_report(source, destination, *, format='jsonl', profile='structured', 
     destination = pathlib.Path(destination)
     core.require(not destination.exists() and not destination.is_symlink(), 'output', 'destination already exists')
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with Report(source, addresses=addresses) as report:
+    with Report(source, addresses=addresses, redacted=profile == 'redacted') as report:
         selected = report.select(selection)
+        if profile == 'redacted':
+            history = [redacted_selection(item) for item in selected['history']]
+            selected = redacted_selection(selected)
+            selected['history'] = history
         with tempfile.TemporaryDirectory(prefix='.report-export-', dir=destination.parent) as temporary:
             root = pathlib.Path(temporary) / 'generation'
-            root.mkdir()
+            root.mkdir(mode=0o700)
             if profile == 'legacy':
                 core.require(format == 'csharp' and not selection.criteria() and split is None,
                              'option', 'legacy requires unfiltered flat C#')
@@ -273,7 +277,9 @@ def export_report(source, destination, *, format='jsonl', profile='structured', 
                            limitations=['declaration report; method bodies are not recovered'])
             if profile == 'redacted':
                 summary.pop('source_sha256')
-                summary['redacted'] = ['native addresses', 'constant values', 'presentation', 'source paths']
+                summary['source_counts'] = {key: value for key, value in summary['source_counts'].items() if key in core.COUNTS}
+                summary['redacted'] = ['native locations', 'constant values', 'presentation', 'source paths',
+                                       'diagnostic details', 'unknown extensions']
             with (root / 'files.jsonl').open('rb') as stream:
                 summary['files_sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
             with budget.open(root / 'export.json') as stream:

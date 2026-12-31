@@ -115,6 +115,30 @@ class ExportTests(unittest.TestCase):
         self.assertNotIn('source_sha256', summary)
         core.inspect_report(output / 'declarations.jsonl')
 
+    def test_redacted_identities_do_not_depend_on_removed_values(self):
+        first, unused = self.exported('first-redacted', profile='redacted')
+        self.rows[3]['value']['data'] = '0100000000000000'
+        self.rows[3]['value']['literal'] = '1'
+        self.rows[3]['unknown_extension'] = 'PRIVATE EXTENSION'
+        self.write()
+        second, unused = self.exported('second-redacted', profile='redacted')
+        self.assertEqual((first / 'declarations.jsonl').read_bytes(), (second / 'declarations.jsonl').read_bytes())
+        self.assertNotIn('PRIVATE EXTENSION', (second / 'declarations.jsonl').read_text())
+
+    def test_filter_scope_survives_an_unfiltered_followup_export(self):
+        first, unused = self.exported('selected', selection=Selection(member='field'))
+        output = self.root / 'derived'
+        summary = export_report(first / 'declarations.jsonl', output)
+        result = core.inspect_report(output / 'declarations.jsonl')
+        self.assertEqual(summary['selection']['scope'], 'filtered')
+        self.assertEqual(result['header']['selection']['scope'], 'filtered')
+        self.assertEqual(result['header']['selection_history'][0]['criteria'], {'member': 'field'})
+
+    def test_redaction_removes_filter_values(self):
+        output, summary = self.exported(profile='redacted', selection=Selection(search='PRIVATE QUERY'))
+        self.assertNotIn('PRIVATE QUERY', (output / 'declarations.jsonl').read_text())
+        self.assertNotIn('PRIVATE QUERY', json.dumps(summary))
+
     def test_csharp_parallel_outputs_and_paths_are_identical(self):
         first, unused = self.exported('one', format='csharp', split='type', workers=1)
         second, unused = self.exported('many', format='csharp', split='type', workers=4)

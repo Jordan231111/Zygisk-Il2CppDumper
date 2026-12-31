@@ -41,7 +41,7 @@
         "type": {"type": "string"},
         "byref": {"type": ["boolean", "null"]},
         "flags": {"$ref": "#/$defs/flags"},
-        "default_state": {"enum": ["unknown", "unavailable", "not-applicable"]}
+        "default_state": {"enum": ["unknown", "unavailable", "not-applicable", "redacted"]}
       }
     },
     "value": {
