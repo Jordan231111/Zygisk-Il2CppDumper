@@ -13,6 +13,8 @@ from reporting import ReportError, inspect_report
 def transfer(serial, source, destination):
     if not source.startswith('/') or '\0' in source:
         raise ReportError('path', 'source must be an absolute device directory')
+    if any(part.startswith('.pending-') for part in pathlib.PurePosixPath(source).parts):
+        raise ReportError('completion', 'pending generation')
     destination = pathlib.Path(destination)
     if destination.exists() or destination.is_symlink():
         raise ReportError('output', 'destination already exists; choose a new generation directory')

@@ -89,6 +89,7 @@ def checked_file(path, limit):
 
 
 def load_manifest(source):
+    require(not source.resolve().name.startswith('.pending-'), 'completion', 'pending generation')
     path = source / 'manifest.json'
     with checked_file(path, 65536) as file:
         manifest = parse_json(file.read(65537))

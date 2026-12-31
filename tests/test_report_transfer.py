@@ -67,3 +67,17 @@ class ReportTransferTests(unittest.TestCase):
                 pull_report.transfer('fixture', '/app/files/reports/run-owned', self.output)
         self.assertEqual(error.exception.stage, 'integrity')
         self.assertFalse(self.output.exists())
+
+    def test_pending_generation_is_not_published_even_with_valid_content(self):
+        from reporting import inspect_report
+        pending = self.root / '.pending-fixture'
+        shutil.copytree(self.source, pending)
+        with self.assertRaises(ReportError) as local:
+            inspect_report(pending)
+        self.assertEqual(local.exception.stage, 'completion')
+        with patch.object(pull_report.subprocess, 'run') as adb:
+            with self.assertRaises(ReportError) as remote:
+                pull_report.transfer('fixture', '/app/files/reports/.pending-fixture', self.output)
+        self.assertEqual(remote.exception.stage, 'completion')
+        adb.assert_not_called()
+        self.assertFalse(self.output.exists())

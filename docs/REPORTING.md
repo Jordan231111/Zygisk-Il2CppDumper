@@ -27,6 +27,8 @@ Transfers check each file and then validate the complete bundle. Choose a new de
 
 A generation starts in a private `.pending-*` directory and becomes visible through one directory rename after all content and the manifest are written. Catchable failures clean its pending files. Abrupt termination can leave a pending directory; consumers never treat it as complete. Publication does not promise directory durability through a power loss.
 
+The transfer helper rejects pending paths, and bundle validation rejects a directory whose resolved name starts with `.pending-`. Valid copied JSON Lines establishes content completeness, not its former publication history; use the current process's publication log when freshness matters.
+
 The separate legacy alias has its own outcome. A valid immutable generation remains available if replacing `dump.cs` fails; the failure log includes `report_available`. The manifest describes only its generation. It does not assert that the alias was updated. Concurrent processes have separate generation names; the legacy alias retains the established last-successful-rename behavior.
 
 The combined native generation is limited to 1 GiB, each JSON record to 32 MiB and each class's C# staging text to 16 MiB. Existing cache/member/deadline limits remain active. Host imports use an 8 MiB SQLite cache plus the current bounded record and database overhead. Offline exports cap aggregate file writes at 4 GiB, including their manifests, and use at most eight workers with a bounded pending queue. Sorting and filename inventories use disk-backed tables.
