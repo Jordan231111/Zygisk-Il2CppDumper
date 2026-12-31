@@ -12,7 +12,7 @@ parser.add_argument('--serial', required=True)
 parser.add_argument('--build-dir', type=pathlib.Path, required=True)
 args = parser.parse_args()
 adb = ['adb', '-s', args.serial]
-executables = ['lifecycle_tests', 'format_tests', 'core_tests', 'elf_tests', 'runtime_tests']
+executables = ['lifecycle_tests', 'format_tests', 'core_tests', 'output_exception_tests', 'elf_tests', 'runtime_tests']
 files = executables + ['libil2cpp.so', 'librenamed_runtime.so',
          'libhidden_runtime.so', 'libmissing_runtime.so', 'libcapabilities_runtime.so',
          'libcalibration_runtime.so', 'libgot_runtime.so']
@@ -20,7 +20,7 @@ for name in files:
     if not (args.build_dir / name).is_file():
         parser.error(f'Missing {args.build_dir / name}; build the Android CMake test project first')
 commands = [
-    ['./lifecycle_tests'], ['./format_tests'], ['./core_tests'], ['./elf_tests'],
+    ['./lifecycle_tests'], ['./format_tests'], ['./core_tests'], ['./output_exception_tests'], ['./elf_tests'],
     ['./runtime_tests', './libil2cpp.so', '0'],
     ['./runtime_tests', './libil2cpp.so', '2'], ['./runtime_tests', './libil2cpp.so', '4'],
     ['./runtime_tests', './librenamed_runtime.so', '0'], ['./runtime_tests', './librenamed_runtime.so', '3'],

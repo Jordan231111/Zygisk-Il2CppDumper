@@ -20,6 +20,7 @@ class AtomicOutput {
 
   private:
     void fail(std::string_view operation);
+    void discard() noexcept;
     int directory_{-1};
     FILE* stream_{};
     std::string filename_, temporary_, error_;

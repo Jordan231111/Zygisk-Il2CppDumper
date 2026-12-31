@@ -1,4 +1,5 @@
 #include "output.h"
+#include "../log.h"
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
@@ -57,6 +58,14 @@ void AtomicOutput::fail(std::string_view operation) {
 }
 AtomicOutput::AtomicOutput(const std::string& directory, std::string filename, size_t byte_limit)
     : filename_(std::move(filename)), byte_limit_(byte_limit) {
+    struct Guard {
+        AtomicOutput& output;
+        bool active{true};
+        ~Guard() {
+            if (active)
+                output.discard();
+        }
+    } guard{*this};
     if (directory.empty() || directory.find('\0') != std::string::npos) {
         error_ = "invalid output directory";
         return;
@@ -80,11 +89,15 @@ AtomicOutput::AtomicOutput(const std::string& directory, std::string filename, s
         if (fd >= 0) {
             stream_ = fdopen(fd, "wb");
             if (!stream_) {
-                fail("fdopen output");
+                const int failure = errno;
                 close(fd);
-                unlinkat(directory_, temporary_.c_str(), 0);
+                if (unlinkat(directory_, temporary_.c_str(), 0) != 0 && errno != ENOENT)
+                    LOGW("stage=output cleanup_failed=%s errno=%d", temporary_.c_str(), errno);
                 temporary_.clear();
+                errno = failure;
+                fail("fdopen output");
             }
+            guard.active = stream_ == nullptr;
             return;
         }
         if (errno != EEXIST) {
@@ -92,17 +105,28 @@ AtomicOutput::AtomicOutput(const std::string& directory, std::string filename, s
             fail("create output");
             return;
         }
+        temporary_.clear(); // An allocation failure must never unlink another writer's file.
     }
     temporary_.clear(); // None of the existing files belong to this writer.
     fail("create unique output");
 }
-AtomicOutput::~AtomicOutput() {
-    if (stream_)
-        fclose(stream_);
-    if (!temporary_.empty() && directory_ >= 0)
-        unlinkat(directory_, temporary_.c_str(), 0);
-    if (directory_ >= 0)
-        close(directory_);
+AtomicOutput::~AtomicOutput() { discard(); }
+void AtomicOutput::discard() noexcept {
+    if (stream_) {
+        if (fclose(stream_) != 0)
+            LOGW("stage=output cleanup_close_failed errno=%d", errno);
+        stream_ = nullptr;
+    }
+    if (!temporary_.empty() && directory_ >= 0) {
+        if (unlinkat(directory_, temporary_.c_str(), 0) != 0 && errno != ENOENT)
+            LOGW("stage=output cleanup_failed=%s errno=%d", temporary_.c_str(), errno);
+        temporary_.clear();
+    }
+    if (directory_ >= 0) {
+        if (close(directory_) != 0)
+            LOGW("stage=output cleanup_directory_close_failed errno=%d", errno);
+        directory_ = -1;
+    }
 }
 bool AtomicOutput::write(std::string_view data) {
     if (!good())
